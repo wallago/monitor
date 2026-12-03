@@ -1,0 +1,119 @@
+import { useEffect, useState } from "react";
+import { ago, fetchNetworkState, type NetworkState } from "../network";
+
+/** How often the state is refreshed, in milliseconds. */
+const REFRESH_MS = 10_000;
+
+/** One device row: its name, whether it is connected, and when it was last seen. */
+interface Device {
+  name: string;
+  detail: string;
+  online: boolean;
+  lastSeen: number | null;
+}
+
+/** Connection state of the personal (WireGuard) and external (Headscale) networks. */
+export function NetworkStatus() {
+  const [state, setState] = useState<NetworkState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () => {
+      fetchNetworkState(controller.signal)
+        .then((next) => {
+          setState(next);
+          setError(null);
+        })
+        .catch((reason: unknown) => {
+          if (!controller.signal.aborted) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+          }
+        });
+    };
+    load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, []);
+
+  if (state === null) {
+    return <p role="status">{error ? `Server unreachable: ${error}` : "Loading…"}</p>;
+  }
+
+  const now = Date.now() / 1000;
+  const { personal, external } = state;
+  return (
+    <>
+      {error && <p role="status">Server unreachable, showing the last state: {error}</p>}
+      <Network
+        title={`Personal network (${personal.interface})`}
+        up={personal.up}
+        error={personal.error}
+        now={now}
+        devices={personal.peers.map((peer) => ({
+          name: peer.name,
+          detail: peer.allowed_ips.join(", "),
+          online: peer.connected,
+          lastSeen: peer.last_handshake,
+        }))}
+      />
+      <Network
+        title="External network (Headscale)"
+        up={external.up}
+        error={external.error}
+        now={now}
+        devices={external.nodes.map((node) => ({
+          name: node.name,
+          detail: node.ip_addresses.join(", "),
+          online: node.online,
+          lastSeen: node.last_seen,
+        }))}
+      />
+    </>
+  );
+}
+
+/** Props of {@link Network}. */
+interface NetworkProps {
+  title: string;
+  up: boolean;
+  error: string | null;
+  devices: Device[];
+  now: number;
+}
+
+/** One network: whether it is up, then each of its devices. */
+function Network({ title, up, error, devices, now }: NetworkProps) {
+  const online = devices.filter((device) => device.online).length;
+  return (
+    <section aria-label={title} className="network">
+      <h2>
+        <span className={up ? "dot up" : "dot down"} aria-hidden="true" />
+        {title}
+      </h2>
+      {up ? (
+        <p>
+          {online} of {devices.length} online
+        </p>
+      ) : (
+        <p>Down{error ? `: ${error}` : ""}</p>
+      )}
+      {devices.length > 0 && (
+        <ul>
+          {devices.map((device) => (
+            <li key={device.name}>
+              <span className={device.online ? "dot up" : "dot down"} aria-hidden="true" />
+              <strong>{device.name}</strong> {device.online ? "online" : "offline"}
+              <small>
+                {device.detail} · last seen {ago(device.lastSeen, now)}
+              </small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

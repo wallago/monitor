@@ -10,6 +10,8 @@ pub mod config;
 pub mod error;
 /// Helper functions.
 pub mod help;
+/// Connection state of the personal and external networks.
+pub(crate) mod network;
 /// Common types that can be glob-imported for convenience.
 pub mod prelude;
 

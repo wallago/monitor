@@ -6,8 +6,12 @@ use serde::Deserialize;
 
 use crate::prelude::*;
 
+/// External network (Headscale) settings.
+pub(crate) mod headscale;
 /// Server settings.
 pub(crate) mod server;
+/// Personal network (`WireGuard`) settings.
+pub(crate) mod wireguard;
 
 /// Configuration loaded from `config.toml`.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -16,6 +20,10 @@ pub(crate) struct Config {
     // One table per component, from the options picked at scaffold time.
     /// Server config.
     pub(crate) server: server::ServerConfig,
+    /// Personal network config.
+    pub(crate) wireguard: wireguard::WireguardConfig,
+    /// External network config.
+    pub(crate) headscale: headscale::HeadscaleConfig,
 }
 
 impl Config {
