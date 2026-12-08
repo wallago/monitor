@@ -47,14 +47,11 @@ in
       description = "Log verbosity, passed as repeated `-v`: 0 warnings, 1 info, 2 debug, 3 traces.";
     };
 
-    openFirewall = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Open the server's port on every interface. To expose it only on the
-        personal network, leave this off and set
-        `networking.firewall.interfaces.wg0.allowedTCPPorts` instead.
-      '';
+    firewallInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "wg0" ];
+      description = "Interfaces the server's port is opened on, such as the personal network's.";
     };
   };
 
@@ -66,7 +63,9 @@ in
       headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
     };
 
-    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.settings.server.port ];
+    networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
+      allowedTCPPorts = [ cfg.settings.server.port ];
+    });
 
     systemd.services.monitor = {
       description = "monitor server";

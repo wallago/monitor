@@ -54,9 +54,9 @@ The flake exports the server and a NixOS module:
   services.monitor = {
     enable = true;
     settings.wireguard.interface = "wg0";
+    # Reachable from the personal network only.
+    firewallInterfaces = [ "wg0" ];
   };
-  # Reachable from the personal network only.
-  networking.firewall.interfaces.wg0.allowedTCPPorts = [ 3000 ];
 }
 ```
 

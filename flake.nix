@@ -99,7 +99,10 @@
                     boot.isContainer = true;
                     system.stateVersion = "26.05";
                     services.headscale.enable = true;
-                    services.monitor.enable = true;
+                    services.monitor = {
+                      enable = true;
+                      firewallInterfaces = [ "wg0" ];
+                    };
                   }
                 ];
               }).config.systemd.units."monitor.service".unit;
