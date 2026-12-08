@@ -12,15 +12,21 @@ interface Device {
   lastSeen: number | null;
 }
 
+/** Props of {@link NetworkStatus}. */
+interface NetworkStatusProps {
+  /** The server's address, or "" for the page's own origin. */
+  server?: string;
+}
+
 /** Connection state of the personal (WireGuard) and external (Headscale) networks. */
-export function NetworkStatus() {
+export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const [state, setState] = useState<NetworkState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
-      fetchNetworkState(controller.signal)
+      fetchNetworkState(controller.signal, server)
         .then((next) => {
           setState(next);
           setError(null);
@@ -37,7 +43,7 @@ export function NetworkStatus() {
       clearInterval(timer);
       controller.abort();
     };
-  }, []);
+  }, [server]);
 
   if (state === null) {
     return <p role="status">{error ? `Server unreachable: ${error}` : "Loading…"}</p>;

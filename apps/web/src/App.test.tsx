@@ -13,3 +13,14 @@ test("shows the project name as the heading", () => {
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("web");
   expect(screen.getByRole("status").textContent).toBe("Loading…");
 });
+
+test("asks the native app for the server's address first", () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  expect(screen.getByRole("status").textContent).toBe(
+    "Enter the server's address to see your networks.",
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});

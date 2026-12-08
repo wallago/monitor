@@ -40,9 +40,14 @@ export interface NetworkState {
   external: ExternalNetwork;
 }
 
-/** Fetches the connection state from the server. Relative, so it works under any base path. */
-export async function fetchNetworkState(signal?: AbortSignal): Promise<NetworkState> {
-  const response = await fetch("api/network", signal ? { signal } : {});
+/**
+ * Fetches the connection state from the server at `server`, or, when it is
+ * empty, relative to the page, so it works under any base path.
+ */
+export async function fetchNetworkState(signal?: AbortSignal, server = ""): Promise<NetworkState> {
+  const url =
+    server === "" ? "api/network" : new URL("api/network", `${server.replace(/\/+$/, "")}/`).href;
+  const response = await fetch(url, signal ? { signal } : {});
   if (!response.ok) {
     throw new Error(`Server answered ${response.status}`);
   }

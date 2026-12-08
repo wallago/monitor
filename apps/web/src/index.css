@@ -51,3 +51,22 @@ button {
 .dot.down {
   background: #c94040;
 }
+
+.server form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.server label {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.server input {
+  font: inherit;
+  padding: 0.5rem;
+}

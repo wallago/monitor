@@ -24,6 +24,13 @@ test("fetches the state relative to the page", async () => {
   expect(fetch).toHaveBeenCalledWith("api/network", {});
 });
 
+test("fetches the state from a saved server", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", fetch);
+  await fetchNetworkState(undefined, "http://10.100.0.1:3000/");
+  expect(fetch).toHaveBeenCalledWith("http://10.100.0.1:3000/api/network", {});
+});
+
 test("rejects when the server fails", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 502 })));
   await expect(fetchNetworkState()).rejects.toThrow("Server answered 502");
