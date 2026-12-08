@@ -2,7 +2,14 @@
 
 use std::sync::Arc;
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get, serve};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderValue, Method, StatusCode},
+    routing::get,
+    serve,
+};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{config::Config, network, prelude::*};
 
@@ -16,11 +23,30 @@ async fn network_state(State(config): State<Arc<Config>>) -> Json<network::Netwo
     Json(network::state(&config).await)
 }
 
+/// Origins of the Tauri app's page: `tauri://localhost` on Linux and macOS,
+/// `http(s)://tauri.localhost` on Windows and Android.
+const NATIVE_APP_ORIGINS: [&str; 3] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+/// Lets the native app, which serves its own page, read the API. A browser
+/// on any other site still can't.
+fn cors() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(
+            NATIVE_APP_ORIGINS.map(HeaderValue::from_static),
+        ))
+        .allow_methods([Method::GET])
+}
+
 /// Global server routes.
 fn routes(config: Arc<Config>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/network", get(network_state))
+        .layer(cors())
         .with_state(config)
 }
 
@@ -36,6 +62,40 @@ pub(super) async fn start(config: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `Access-Control-Allow-Origin` the server answers a request from `origin` with.
+    async fn allowed_origin(origin: &str) -> Option<HeaderValue> {
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::get("/health")
+            .header("origin", origin)
+            .body(axum::body::Body::empty())
+            .ok()?;
+        let response = routes(Arc::new(Config::default()))
+            .oneshot(request)
+            .await
+            .ok()?;
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .cloned()
+    }
+
+    #[rstest::rstest]
+    #[case("tauri://localhost")]
+    #[case("http://tauri.localhost")]
+    #[tokio::test]
+    async fn the_native_app_may_read_the_api(#[case] origin: &str) {
+        assert_eq!(
+            allowed_origin(origin).await,
+            HeaderValue::from_str(origin).ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn other_sites_may_not() {
+        assert_eq!(allowed_origin("https://example.com").await, None);
+    }
 
     #[tokio::test]
     async fn network_state_answers_even_when_tools_are_missing() {
