@@ -10,6 +10,7 @@ android-keystore:
         echo "✗ $keystore already exists: an APK signed with another key can't update the installed app" >&2
         exit 1
     fi
+    command -v keytool >/dev/null || { echo "✗ no keytool: run it in \`nix develop\` or \`nix develop .#android\`" >&2; exit 1; }
     mkdir -p "$(dirname "$keystore")"
     keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -alias monitor \
         -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=monitor"

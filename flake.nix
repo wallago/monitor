@@ -62,6 +62,8 @@
             git-cliff
             gh
             cargo-edit
+            # `keytool`, for `just web::android-keystore`.
+            jdk17_headless
           ];
         in
         {
