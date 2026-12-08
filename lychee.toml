@@ -1,6 +1,7 @@
 # configuration for https://github.com/lycheeverse/lychee
 
-# The repo's own GitHub pages 404 until the first push.
+# The repo's own GitHub pages 404 until the first push, and a release PR's
+# changelog links to the compare view of a tag that only exists after merge.
 exclude = ["^https://github\\.com/wallago/monitor"]
 # Build output and the direnv cache hold Markdown that isn't ours.
 exclude_path = [

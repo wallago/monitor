@@ -1,0 +1,45 @@
+[package]
+name = "web-tauri"
+# The app's version is `package.json`'s, which `tauri.conf.json` reads: this
+# one never ships.
+version = "0.0.0"
+description = "Self-hosted service to monitor home network, devices and homelab from anywhere."
+edition = "2024"
+publish = false
+
+# Its own workspace: Tauri's dependency tree stays out of any other crate's
+# lockfile, and a parent workspace doesn't claim this crate.
+[workspace]
+
+[lib]
+# `staticlib` and `cdylib` are what the Android build links; `rlib` is what
+# `main.rs` and the tests link.
+name = "web_tauri"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", features = [] }
+
+[dev-dependencies]
+serde_json = "1.0.157"
+
+[profile.release]
+codegen-units = 1
+lto           = true
+opt-level     = "s"
+panic         = "abort"
+strip         = true
+
+[lints.rust]
+missing_docs          = "warn"
+unreachable_pub       = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic    = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic       = "warn"

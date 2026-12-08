@@ -39,9 +39,16 @@ after the repo-wide checks.
   against the WebWorker lib. A new worker takes over once every tab of the
   old build is closed.
 - `src/register-sw.ts`: registers the worker, in production builds only.
+- `src/server.ts`: the server's address, saved on the device. Empty means the
+  page's own origin; the Tauri app has none, so it asks for one first, and the
+  server allows the app's origins through CORS (`apps/server/src/server/`).
+- `src-tauri/`: the Tauri crate that wraps the built site in a native window.
+  `tauri.conf.json` points it at `dist/` and reads the version from
+  `package.json`; `capabilities/` lists what the page may call in Rust (only
+  Tauri's core). It is its own Cargo workspace, with its own `Cargo.lock`.
 - `.github/workflows/ci.yml`: one job per `just ci` recipe, each run in the flake's CI shell, plus the Nix flake check and the commit-format check.
 - `just/release.just`: `just release X` opens the release PR (version bump and `CHANGELOG.md`), `just release-publish X` tags main once it is merged.
-- `.github/workflows/cd.yml`: on a `v*` tag, builds the binaries and attaches them to the GitHub release.
+- `.github/workflows/cd.yml`: on a `v*` tag, builds the binaries and the signed Android APK (`just web::apk`, in `nix develop .#android`) and attaches them to the GitHub release.
 
 <!-- TODO: what this project is for, and where a typical change lands. Claude
      reads this file before every task, so keep it true. -->
@@ -82,6 +89,9 @@ recipe.
   what it buys before pulling it in.
 - The service worker only runs from a production build: check offline
   behaviour with `vite build` then `vite preview`, never the dev server.
+- The page doesn't import `@tauri-apps/api`: it stays a plain web app that also
+  runs in a browser. Add the package, and a capability, only for a native call.
+- The Tauri CLI is `cargo tauri`, from the flake, not an npm package.
 - `editorconfig-checker` holds every file to `.editorconfig`: indentation, final newline, no trailing spaces.
 - `typos` runs over the repo. Add a real term to `typos.toml` rather than rewording around it.
 - Every link in Markdown is checked. A placeholder URL fails the gate.

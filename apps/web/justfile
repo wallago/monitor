@@ -1,4 +1,5 @@
 import 'just/web.just'
+import 'just/android.just'
 
 # List all commands
 default:

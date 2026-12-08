@@ -1,5 +1,5 @@
 # Runs on the tag `just release-publish` creates: the GitHub release and its
-# notes already exist, so this only adds the binaries to it.
+# notes already exist, so this only adds what it builds to it.
 name: CD
 on:
   push:
@@ -55,6 +55,49 @@ jobs:
             tar -czf "dist/$dir.tar.gz" "$dir"
             (cd dist && shasum -a 256 "$dir.tar.gz" > "$dir.tar.gz.sha256")
           done
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/* --clobber
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+      - name: Install Nix
+        uses: nixbuild/nix-quick-install-action@v35
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-android-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          restore-prefixes-first-match: nix-android-${{ runner.os }}-
+      - name: Cache Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+      # Needs the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD
+      # repository secrets: `just <app>::android-keystore` prints how to set them.
+      - name: Write the signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::no ANDROID_KEYSTORE_BASE64 secret: run just <app>::android-keystore"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+      - name: Build and sign the APKs
+        env:
+          ANDROID_KEYSTORE: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          nix develop .#android --command just web::apk "$GITHUB_WORKSPACE/dist"
       - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}

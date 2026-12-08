@@ -16,3 +16,11 @@ test("skips a dev build", () => {
   registerServiceWorker({ serviceWorker: { register } }, false);
   expect(register).not.toHaveBeenCalled();
 });
+
+test("skips the Tauri app", () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const register = vi.fn<ServiceWorkerContainer["register"]>();
+  registerServiceWorker({ serviceWorker: { register } }, true);
+  vi.unstubAllGlobals();
+  expect(register).not.toHaveBeenCalled();
+});

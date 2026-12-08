@@ -15,5 +15,10 @@ export function registerServiceWorker(
   if (!production || nav.serviceWorker === undefined) {
     return undefined;
   }
+  // The Tauri app ships its files: a worker would keep serving the previous
+  // version's after an update.
+  if ("__TAURI_INTERNALS__" in globalThis) {
+    return undefined;
+  }
   return nav.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
 }
