@@ -42,6 +42,27 @@ nix develop .#android --command just web::apk dist   # signed arm64 APK
 The app has no server of its own: on first launch it asks for the server's
 address (for example the homelab PC's WireGuard IP and port 3000).
 
+## Running on NixOS
+
+The flake exports the server and a NixOS module:
+
+```nix
+{
+  inputs.monitor.url = "github:wallago/monitor";
+  # in the host's modules:
+  imports = [ inputs.monitor.nixosModules.default ];
+  services.monitor = {
+    enable = true;
+    settings.wireguard.interface = "wg0";
+  };
+  # Reachable from the personal network only.
+  networking.firewall.interfaces.wg0.allowedTCPPorts = [ 3000 ];
+}
+```
+
+With `services.headscale` on the same host, the service joins its group and
+uses its `headscale` binary.
+
 ## Releasing
 
 A release takes two commands, with a PR between them, from an up-to-date
