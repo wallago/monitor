@@ -23,6 +23,13 @@ dist/
 *.tsbuildinfo
 
 # NOTE: pnpm-lock.yaml is committed on purpose
+# ── Tauri ────────────────────────────────────────────────────
+# The crate's build output, and what `cargo tauri` generates from
+# `tauri.conf.json`: schemas, and the Android project
+target/
+**/src-tauri/gen/
+
+# NOTE: src-tauri/Cargo.lock is committed on purpose
 # ── Nix ──────────────────────────────────────────────────────
 # Build result symlinks (result, result-bin, result-1, …)
 /result
