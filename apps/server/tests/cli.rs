@@ -41,3 +41,18 @@ fn bad_config_path_exits_with_error() -> std::io::Result<()> {
     assert!(stderr.contains("/nonexistent/config.toml"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn unbindable_address_exits_with_error() -> std::io::Result<()> {
+    // An empty host, as a config that sets only the port used to bind: the
+    // process must fail, so systemd sees it and restarts.
+    let config = std::env::temp_dir().join(format!("monitor-bind-{}.toml", std::process::id()));
+    std::fs::write(&config, "[server]\naddress = \"\"\nport = 5506\n")?;
+    let out = run(&["--config", &config.to_string_lossy()]);
+    std::fs::remove_file(&config)?;
+    let out = out?;
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Can't listen on `:5506`"), "{stderr}");
+    Ok(())
+}
