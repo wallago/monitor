@@ -1,72 +1,274 @@
+/* Palette and base layout from wallago/todo and wallago/skimmer, so the apps look alike. */
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  --bg: #191a1b;
+  --panel: #202223;
+  --accent: #4be374;
+  --accent-bis: #163521;
+  --text: #cfe9d4;
+  --muted: #678070;
+  --warn: #ffbe3c;
+  --info: #5aa0ff;
+  --error: #eb5757;
+  color-scheme: dark;
+  font:
+    16px / 1.4 system-ui,
+    sans-serif;
 }
 
-main {
-  max-width: 40rem;
-  margin: 4rem auto;
-  padding: 0 1rem;
+* {
+  box-sizing: border-box;
 }
 
 button {
   font: inherit;
-  padding: 0.5rem 1rem;
-  border-radius: 0.5rem;
+  color: inherit;
   cursor: pointer;
 }
 
-.network ul {
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  padding-bottom: 96px;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) 16px 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--accent-bis);
+}
+
+header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+main {
+  padding: 8px 16px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 20px 0 6px;
+}
+
+ul {
   list-style: none;
+  margin: 0;
   padding: 0;
 }
 
-.network li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
-  padding: 0.25rem 0;
+code {
+  color: var(--accent);
 }
 
-.network small {
-  flex-basis: 100%;
-  padding-left: 1.25rem;
-  opacity: 0.7;
+.status {
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.status.error {
+  color: var(--error);
+}
+
+.empty {
+  color: var(--muted);
+  padding: 24px 0;
+  text-align: center;
+}
+
+/* A network's summary card, as todo's dashboard. */
+.summary {
+  margin: 4px 0 8px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--accent-bis);
+  border-radius: 12px;
+}
+
+.summary .ratio {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.summary.down .ratio {
+  margin: 0;
+  color: var(--error);
+}
+
+.progress {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent-bis);
+  overflow: hidden;
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+
+/* Device rows */
+li.device {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--panel);
 }
 
 .dot {
-  display: inline-block;
-  width: 0.75rem;
-  height: 0.75rem;
-  margin-right: 0.5rem;
-  border-radius: 50%;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 5px;
+  background: var(--muted);
+}
+
+h2 .dot {
+  margin-top: 0;
 }
 
 .dot.up {
-  background: #2e9e4f;
+  background: var(--accent);
 }
 
 .dot.down {
-  background: #c94040;
+  background: var(--error);
 }
 
-.server form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
+li.device .body {
+  flex: 1;
+  min-width: 0;
 }
 
-.server label {
+li.device .name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+li.device.offline .name {
+  color: var(--muted);
+}
+
+.state {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+li.device.offline .state {
+  color: var(--muted);
+}
+
+.meta {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The server button at the foot of the page, as skimmer's. */
+.server {
+  margin: 20px 0;
+  text-align: center;
+  font-size: 13px;
+}
+
+.server > button {
+  padding: 8px 14px;
+  border: 1px solid var(--accent-bis);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--accent);
+}
+
+/* Dialog, as todo's and skimmer's */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #000a;
+}
+
+.dialog {
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--accent-bis);
+  border-radius: 12px;
+  text-align: left;
+}
+
+.dialog h2 {
+  margin-top: 0;
+}
+
+label {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent-bis);
+  border-radius: 8px;
+}
+
+.buttons {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.grow {
   flex: 1;
 }
 
-.server input {
-  font: inherit;
-  padding: 0.5rem;
+.buttons button {
+  padding: 8px 14px;
+  border: 1px solid var(--accent-bis);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.buttons .primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
 }

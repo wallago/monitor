@@ -46,14 +46,26 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   }, [server]);
 
   if (state === null) {
-    return <p role="status">{error ? `Server unreachable: ${error}` : "Loading…"}</p>;
+    return error ? (
+      <p role="status" className="status error">
+        Server unreachable: {error}
+      </p>
+    ) : (
+      <p role="status" className="empty">
+        Loading…
+      </p>
+    );
   }
 
   const now = Date.now() / 1000;
   const { personal, external } = state;
   return (
     <>
-      {error && <p role="status">Server unreachable, showing the last state: {error}</p>}
+      {error && (
+        <p role="status" className="status error">
+          Server unreachable, showing the last state: {error}
+        </p>
+      )}
       <Network
         title={`Personal network (${personal.interface})`}
         up={personal.up}
@@ -91,31 +103,42 @@ interface NetworkProps {
   now: number;
 }
 
-/** One network: whether it is up, then each of its devices. */
+/** One network: whether it is up and how many devices are online, then each of its devices. */
 function Network({ title, up, error, devices, now }: NetworkProps) {
   const online = devices.filter((device) => device.online).length;
+  const share = devices.length === 0 ? 0 : (online / devices.length) * 100;
   return (
-    <section aria-label={title} className="network">
+    <section aria-label={title}>
       <h2>
         <span className={up ? "dot up" : "dot down"} aria-hidden="true" />
         {title}
       </h2>
       {up ? (
-        <p>
-          {online} of {devices.length} online
-        </p>
+        <div className="summary">
+          <span className="ratio">
+            {online} of {devices.length} online
+          </span>
+          <span className="progress" aria-hidden="true">
+            <span style={{ width: `${share}%` }} />
+          </span>
+        </div>
       ) : (
-        <p>Down{error ? `: ${error}` : ""}</p>
+        <div className="summary down">
+          <span className="ratio">{`Down${error ? `: ${error}` : ""}`}</span>
+        </div>
       )}
       {devices.length > 0 && (
         <ul>
           {devices.map((device) => (
-            <li key={device.name}>
-              <span className={device.online ? "dot up" : "dot down"} aria-hidden="true" />
-              <strong>{device.name}</strong> {device.online ? "online" : "offline"}
-              <small>
-                {device.detail} · last seen {ago(device.lastSeen, now)}
-              </small>
+            <li key={device.name} className={device.online ? "device" : "device offline"}>
+              <span className={device.online ? "dot up" : "dot"} aria-hidden="true" />
+              <div className="body">
+                <span className="name">{device.name}</span>
+                <span className="state">{device.online ? "online" : "offline"}</span>
+                <span className="meta">
+                  {device.detail} · last seen {ago(device.lastSeen, now)}
+                </span>
+              </div>
             </li>
           ))}
         </ul>

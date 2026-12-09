@@ -3,25 +3,31 @@ import { NetworkStatus } from "./components/NetworkStatus";
 import { ServerSetting } from "./components/ServerSetting";
 import { inNativeApp, savedServer, saveServer } from "./server";
 
-/** The page: a heading, where the server is, and the connection state of each network. */
+/** The page: a header, the connection state of each network, and where the server is. */
 export function App() {
   const [server, setServer] = useState(savedServer);
   // The native app has no server of its own: it shows the status once it knows one.
   const needsAddress = inNativeApp() && server === "";
 
   return (
-    <main>
-      <h1>web</h1>
-      <ServerSetting
-        server={server}
-        open={needsAddress}
-        onSave={(address) => setServer(saveServer(address))}
-      />
-      {needsAddress ? (
-        <p role="status">Enter the server's address to see your networks.</p>
-      ) : (
-        <NetworkStatus server={server} />
-      )}
-    </main>
+    <>
+      <header>
+        <h1>Monitor</h1>
+      </header>
+      <main>
+        {needsAddress ? (
+          <p role="status" className="empty">
+            Enter the server's address to see your networks.
+          </p>
+        ) : (
+          <NetworkStatus server={server} />
+        )}
+        <ServerSetting
+          server={server}
+          open={needsAddress}
+          onSave={(address) => setServer(saveServer(address))}
+        />
+      </main>
+    </>
   );
 }
