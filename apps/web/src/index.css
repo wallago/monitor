@@ -52,7 +52,7 @@ header h1 {
 
 main {
   padding: 8px 16px;
-  max-width: 720px;
+  max-width: 1200px;
   margin: 0 auto;
 }
 
@@ -92,62 +92,121 @@ code {
   text-align: center;
 }
 
-/* A network's summary card, as todo's dashboard. */
-.summary {
-  margin: 4px 0 8px;
+/* List and detail pane side by side, as Uptime Kuma's; one at a time on a phone. */
+.monitor {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+/* Let the panes shrink to the screen rather than to their widest chart. */
+.monitor > * {
+  min-width: 0;
+}
+
+@media (min-width: 860px) {
+  .monitor {
+    grid-template-columns: 340px 1fr;
+  }
+
+  .list {
+    position: sticky;
+    top: 64px;
+    max-height: calc(100vh - 80px);
+    overflow: auto;
+  }
+
+  .detail .back {
+    display: none;
+  }
+}
+
+@media (max-width: 859px) {
+  .monitor.picked .list,
+  .monitor:not(.picked) .pane {
+    display: none;
+  }
+}
+
+.card {
+  margin: 0 0 12px;
   padding: 12px;
   background: var(--panel);
   border: 1px solid var(--accent-bis);
   border-radius: 12px;
 }
 
-.summary .ratio {
-  display: block;
-  margin-bottom: 8px;
+.card h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.server-ping {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.server-ping .label {
+  flex: 1;
   font-size: 13px;
   color: var(--muted);
 }
 
-.summary.down .ratio {
-  margin: 0;
-  color: var(--error);
+.server-ping strong {
+  color: var(--accent);
 }
 
-.progress {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--accent-bis);
-  overflow: hidden;
+.server-ping .muted {
+  font-size: 13px;
 }
 
-.progress span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.3s;
+.group h2 .count {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
 }
 
-/* Device rows */
-li.device {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--panel);
+.group .status {
+  margin: 4px 0 8px;
+}
+
+.group .empty {
+  padding: 8px 0;
 }
 
 .dot {
   flex: none;
   width: 9px;
   height: 9px;
-  margin-top: 6px;
   border-radius: 5px;
   background: var(--muted);
-}
-
-h2 .dot {
-  margin-top: 0;
 }
 
 .dot.up {
@@ -158,35 +217,223 @@ h2 .dot {
   background: var(--error);
 }
 
-li.device .body {
-  flex: 1;
-  min-width: 0;
+/* A device in the list: uptime pill, name, heartbeat. */
+button.device {
+  display: block;
+  width: 100%;
+  margin: 2px 0;
+  padding: 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
 }
 
-li.device .name {
+button.device:hover {
+  background: var(--panel);
+}
+
+button.device.selected {
+  background: var(--panel);
+  border-color: var(--accent-bis);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.name {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-li.device.offline .name {
-  color: var(--muted);
+.pill {
+  flex: none;
+  min-width: 52px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--bg);
+  background: var(--accent);
 }
 
-.state {
-  margin-left: 6px;
-  font-size: 13px;
+.pill.down {
+  background: var(--error);
+}
+
+/* Heartbeat: one rounded bar per check, newest on the right. */
+.heartbeat {
+  display: flex;
+  gap: 3px;
+  height: 20px;
+  overflow: hidden;
+}
+
+.heartbeat i {
+  flex: 1;
+  min-width: 1px;
+  max-width: 10px;
+  border-radius: 4px;
+  background: var(--accent-bis);
+}
+
+.heartbeat i.up {
+  background: var(--accent);
+}
+
+.heartbeat i.down {
+  background: var(--error);
+}
+
+/* Detail pane */
+.back {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  padding: 4px 0 8px;
+}
+
+.detail-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.address {
+  margin: 2px 0 16px;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--accent);
 }
 
-li.device.offline .state {
+.beats {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.beats .heartbeat {
+  gap: 2px;
+  height: 28px;
+}
+
+.beat-axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px 0;
+  font-size: 12px;
   color: var(--muted);
 }
 
-.meta {
+.status-pill {
+  flex: none;
+  padding: 6px 18px;
+  border-radius: 20px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--accent);
+}
+
+.status-pill.down {
+  background: var(--error);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  .tiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.tile .label {
   display: block;
-  font-size: 13px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.tile .sub {
+  display: block;
+  font-size: 12px;
   color: var(--muted);
-  overflow-wrap: anywhere;
+}
+
+.tile strong {
+  display: block;
+  margin-top: 6px;
+  font-weight: 500;
+}
+
+.tile .good {
+  color: var(--accent);
+}
+
+.tile .bad {
+  color: var(--error);
+}
+
+/* Time since last seen */
+.chart {
+  margin: 0;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+}
+
+.chart text {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.chart .grid line {
+  stroke: var(--accent-bis);
+  stroke-width: 1;
+}
+
+.chart .line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.chart .down {
+  fill: var(--error);
+}
+
+.chart .hover line {
+  stroke: var(--muted);
+  stroke-dasharray: 3 3;
+}
+
+.chart .hover circle {
+  fill: var(--accent);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.readout {
+  margin-top: 6px;
+  font-size: 13px;
 }
 
 /* The server button at the foot of the page, as skimmer's. */
@@ -254,10 +501,6 @@ input {
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-}
-
-.grow {
-  flex: 1;
 }
 
 .buttons button {
