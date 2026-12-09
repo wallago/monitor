@@ -16,3 +16,19 @@ test("saves the address the user types", () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(onSave).toHaveBeenCalledWith("http://10.100.0.1:3000");
 });
+
+test("opens the form from the server button and cancels it", () => {
+  const onSave = vi.fn();
+  render(<ServerSetting server="" open={false} onSave={onSave} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Server: this site" }));
+  expect(screen.getByRole("dialog", { name: "Server" })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+test("can't be cancelled while the app needs an address", () => {
+  render(<ServerSetting server="" open={true} onSave={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+});

@@ -11,7 +11,7 @@ const shipped = Object.keys(import.meta.glob("../public/icons/*"));
 
 test("has what browsers need to offer an install", () => {
   expect(manifest).toMatchObject({
-    name: "web",
+    name: "Monitor",
     start_url: "./",
     display: "standalone",
   });
