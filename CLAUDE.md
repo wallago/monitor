@@ -14,6 +14,10 @@ after the repo-wide checks.
 ## Layout
 
 - `flake.nix`: dev shell (`nix develop`) and the lean CI shell (`nix develop .#ci`). Tools the checks run go in `ciTools`, editor-only ones in `devTools`.
+- `nix/package.nix`: the server package (`packages.default`). `nix/nixos-module.nix`:
+  `services.monitor` (`nixosModules.default`), a systemd service with
+  CAP_NET_ADMIN for `wg` and the `headscale` group for Headscale's socket.
+  `nix flake check` builds the package and the module's unit.
 - `src/main.rs`: parses `Args`, sets up tracing, calls `run`. Keep it thin.
 - `src/lib.rs`: `run` builds every component from `Config`, then waits on all
   of them in one `tokio::select!` until Ctrl-C or the first one stops. A new

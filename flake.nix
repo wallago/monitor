@@ -32,6 +32,19 @@
             ];
           };
 
+          naersk' = pkgs.callPackage inputs.naersk {
+            cargo = rust;
+            rustc = rust;
+          };
+
+          # ── Build helper ──────────────────────────────────────────
+          buildServer =
+            { release }:
+            pkgs.callPackage ./nix/package.nix {
+              inherit naersk' release;
+              src = ./.;
+            };
+
           # ── Tooling shared ────────────────────────────────────────
           ciTools = with pkgs; [
             just
@@ -65,6 +78,36 @@
           ];
         in
         {
+          # ── Packages ────────────────────────────────────────────
+          packages = rec {
+            monitor = buildServer { release = true; };
+            monitor-debug = buildServer { release = false; };
+            default = monitor;
+          };
+
+          # ── Checks (nix flake check) ───────────────────────────
+          checks = {
+            build = inputs.self.packages.${system}.monitor-debug;
+            # The systemd unit the NixOS module writes, for a host that enables it
+            # with Headscale next to it.
+            nixos-module =
+              (inputs.nixpkgs.lib.nixosSystem {
+                inherit system;
+                modules = [
+                  inputs.self.nixosModules.default
+                  {
+                    boot.isContainer = true;
+                    system.stateVersion = "26.05";
+                    services.headscale.enable = true;
+                    services.monitor = {
+                      enable = true;
+                      firewallInterfaces = [ "wg0" ];
+                    };
+                  }
+                ];
+              }).config.systemd.units."monitor.service".unit;
+          };
+
           devShells = {
             # ── Dev Shell (nix develop) ────────────────────────────
             default =
@@ -167,5 +210,9 @@
               };
           };
         }
-      );
+      )
+    // {
+      # ── NixOS module (services.monitor) ──────────────────────────
+      nixosModules.default = import ./nix/nixos-module.nix inputs.self;
+    };
 }
