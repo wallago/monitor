@@ -39,7 +39,9 @@ pub async fn run(args: &Args) -> Result<()> {
             tracing::info!("Interrupted: {:?}", result);
         },
         result = server::start(&config) => {
-            tracing::info!("Server stopped: {:?}", result);
+            // An error exits non-zero, so systemd sees the failure and restarts.
+            result?;
+            tracing::info!("Server stopped");
         },
     }
     Ok(())

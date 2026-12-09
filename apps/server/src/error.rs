@@ -8,6 +8,14 @@ pub enum Error {
     /// Error that may occur during I/O operations.
     #[error("IO error: `{0}`")]
     Io(#[from] std::io::Error),
+    /// The server couldn't listen on its configured address.
+    #[error("Can't listen on `{address}`: {source}")]
+    Bind {
+        /// `address:port`, as configured.
+        address: String,
+        /// Why binding failed.
+        source: std::io::Error,
+    },
     /// Error that may occur while loading the application config file.
     #[error("Config file error: `{0}`")]
     Config(String),

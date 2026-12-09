@@ -52,9 +52,14 @@ fn routes(config: Arc<Config>) -> Router {
 
 /// Start web services.
 pub(super) async fn start(config: &Config) -> Result<()> {
-    let (address, port) = (&config.server.address, config.server.port);
-    let listener = tokio::net::TcpListener::bind(format!("{address}:{port}")).await?;
-    tracing::info!("Server running");
+    let address = format!("{}:{}", config.server.address, config.server.port);
+    let listener = tokio::net::TcpListener::bind(&address)
+        .await
+        .map_err(|source| Error::Bind {
+            address: address.clone(),
+            source,
+        })?;
+    tracing::info!("Server listening on {address}");
     let routes = routes(Arc::new(config.clone()));
     Ok(serve(listener, routes).await?)
 }
@@ -95,6 +100,17 @@ mod tests {
     #[tokio::test]
     async fn other_sites_may_not() {
         assert_eq!(allowed_origin("https://example.com").await, None);
+    }
+
+    #[tokio::test]
+    async fn start_fails_on_an_address_it_cannot_bind() {
+        let mut config = Config::default();
+        config.server.address = String::new();
+        let error = start(&config).await.err();
+        assert!(
+            matches!(&error, Some(Error::Bind { address, .. }) if address == ":3000"),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
