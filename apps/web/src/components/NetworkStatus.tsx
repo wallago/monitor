@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
-import { ago, fetchNetworkState, type NetworkState } from "../network";
+import {
+  deviceId,
+  type History,
+  loadHistory,
+  type Observed,
+  record,
+  saveHistory,
+} from "../history";
+import { fetchNetworkState, type NetworkState } from "../network";
+import { DeviceDetail } from "./DeviceDetail";
+import { DeviceList, type NetworkGroup } from "./DeviceList";
 
 /** How often the state is refreshed, in milliseconds. */
 const REFRESH_MS = 10_000;
 
-/** One device row: its name, whether it is connected, and when it was last seen. */
-interface Device {
-  name: string;
-  detail: string;
-  online: boolean;
-  lastSeen: number | null;
-}
+/** How many round trips the average ping is taken over. */
+const PINGS = 30;
 
 /** Props of {@link NetworkStatus}. */
 interface NetworkStatusProps {
@@ -18,18 +23,29 @@ interface NetworkStatusProps {
   server?: string;
 }
 
-/** Connection state of the personal (WireGuard) and external (Headscale) networks. */
+/** The networks' devices as a list, and the one picked in a detail pane beside it. */
 export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const [state, setState] = useState<NetworkState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<History>(() => loadHistory());
+  const [pings, setPings] = useState<number[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
+      const sent = performance.now();
       fetchNetworkState(controller.signal, server)
         .then((next) => {
+          const ping = performance.now() - sent;
           setState(next);
           setError(null);
+          setPings((past) => [...past, ping].slice(-PINGS));
+          setHistory((past) => {
+            const updated = record(past, observe(next), Date.now() / 1000);
+            saveHistory(updated);
+            return updated;
+          });
         })
         .catch((reason: unknown) => {
           if (!controller.signal.aborted) {
@@ -58,91 +74,95 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   }
 
   const now = Date.now() / 1000;
-  const { personal, external } = state;
+  const groups = toGroups(state, history);
+  const picked = groups
+    .flatMap((group) => group.devices.map((device) => ({ device, network: group.title })))
+    .find(({ device }) => device.id === selected);
+  const ping = pings[pings.length - 1];
+  const average = pings.reduce((sum, value) => sum + value, 0) / Math.max(1, pings.length);
+
   return (
-    <>
-      {error && (
-        <p role="status" className="status error">
-          Server unreachable, showing the last state: {error}
-        </p>
-      )}
-      <Network
-        title={`Personal network (${personal.interface})`}
-        up={personal.up}
-        error={personal.error}
-        now={now}
-        devices={personal.peers.map((peer) => ({
+    <div className={picked ? "monitor picked" : "monitor"}>
+      <aside className="list">
+        <div className="card server-ping">
+          <span className="label">Server ping</span>
+          <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
+          <span className="muted">avg {Math.round(average)} ms</span>
+        </div>
+        {error && (
+          <p role="status" className="status error">
+            Server unreachable, showing the last state: {error}
+          </p>
+        )}
+        <DeviceList groups={groups} selected={selected} onSelect={setSelected} />
+      </aside>
+      <section className="pane" aria-label="Device">
+        {picked ? (
+          <DeviceDetail
+            device={picked.device}
+            network={picked.network}
+            now={now}
+            onBack={() => setSelected(null)}
+          />
+        ) : (
+          <p className="empty">Pick a device to see its history.</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** Every device of `state`, as the history records it. */
+function observe(state: NetworkState): Observed[] {
+  return [
+    ...state.personal.peers.map((peer) => ({
+      id: deviceId("personal", peer.name),
+      online: peer.connected,
+      lastSeen: peer.last_handshake,
+    })),
+    ...state.external.nodes.map((node) => ({
+      id: deviceId("external", node.name),
+      online: node.online,
+      lastSeen: node.last_seen,
+    })),
+  ];
+}
+
+/** The two networks of `state`, each device with its history. */
+function toGroups(state: NetworkState, history: History): NetworkGroup[] {
+  const { personal, external } = state;
+  return [
+    {
+      title: `Personal network (${personal.interface})`,
+      up: personal.up,
+      error: personal.error,
+      devices: personal.peers.map((peer) => {
+        const id = deviceId("personal", peer.name);
+        return {
+          id,
           name: peer.name,
           detail: peer.allowed_ips.join(", "),
           online: peer.connected,
           lastSeen: peer.last_handshake,
-        }))}
-      />
-      <Network
-        title="External network (Headscale)"
-        up={external.up}
-        error={external.error}
-        now={now}
-        devices={external.nodes.map((node) => ({
+          samples: history[id] ?? [],
+        };
+      }),
+    },
+    {
+      title: "External network (Headscale)",
+      up: external.up,
+      error: external.error,
+      devices: external.nodes.map((node) => {
+        const id = deviceId("external", node.name);
+        return {
+          id,
           name: node.name,
           detail: node.ip_addresses.join(", "),
           online: node.online,
           lastSeen: node.last_seen,
-        }))}
-      />
-    </>
-  );
-}
-
-/** Props of {@link Network}. */
-interface NetworkProps {
-  title: string;
-  up: boolean;
-  error: string | null;
-  devices: Device[];
-  now: number;
-}
-
-/** One network: whether it is up and how many devices are online, then each of its devices. */
-function Network({ title, up, error, devices, now }: NetworkProps) {
-  const online = devices.filter((device) => device.online).length;
-  const share = devices.length === 0 ? 0 : (online / devices.length) * 100;
-  return (
-    <section aria-label={title}>
-      <h2>
-        <span className={up ? "dot up" : "dot down"} aria-hidden="true" />
-        {title}
-      </h2>
-      {up ? (
-        <div className="summary">
-          <span className="ratio">
-            {online} of {devices.length} online
-          </span>
-          <span className="progress" aria-hidden="true">
-            <span style={{ width: `${share}%` }} />
-          </span>
-        </div>
-      ) : (
-        <div className="summary down">
-          <span className="ratio">{`Down${error ? `: ${error}` : ""}`}</span>
-        </div>
-      )}
-      {devices.length > 0 && (
-        <ul>
-          {devices.map((device) => (
-            <li key={device.name} className={device.online ? "device" : "device offline"}>
-              <span className={device.online ? "dot up" : "dot"} aria-hidden="true" />
-              <div className="body">
-                <span className="name">{device.name}</span>
-                <span className="state">{device.online ? "online" : "offline"}</span>
-                <span className="meta">
-                  {device.detail} · last seen {ago(device.lastSeen, now)}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
+          samples: history[id] ?? [],
+        };
+      }),
+    },
+  ];
 }

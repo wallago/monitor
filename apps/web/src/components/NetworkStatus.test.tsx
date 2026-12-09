@@ -1,10 +1,12 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { loadHistory } from "../history";
 import type { NetworkState } from "../network";
 import { NetworkStatus } from "./NetworkStatus";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 /** Answers every fetch with `body`. */
@@ -41,19 +43,43 @@ const state: NetworkState = {
   external: { up: false, error: "`headscale` failed: permission denied", nodes: [] },
 };
 
-test("shows each network and its devices", async () => {
+test("lists each network and its devices", async () => {
   serve(state);
   render(<NetworkStatus />);
 
   const personal = await screen.findByRole("region", { name: "Personal network (wg0)" });
   expect(within(personal).getByText("1 of 2 online")).toBeDefined();
-  expect(within(personal).getByText("squid").parentElement?.textContent).toContain("online");
-  expect(within(personal).getByText("sponge").parentElement?.textContent).toContain(
-    "last seen never",
-  );
+  const squid = within(personal).getByRole("button", { name: /squid/ });
+  expect(squid.textContent).toContain("online");
+  expect(squid.textContent).toContain("100%");
+  const sponge = within(personal).getByRole("button", { name: /sponge/ });
+  expect(sponge.textContent).toContain("offline");
+  expect(sponge.textContent).toContain("0%");
 
   const external = screen.getByRole("region", { name: "External network (Headscale)" });
   expect(within(external).getByText("Down: `headscale` failed: permission denied")).toBeDefined();
+});
+
+test("shows the picked device's state and history", async () => {
+  serve(state);
+  render(<NetworkStatus />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /squid/ }));
+  const detail = screen.getByRole("article", { name: "squid" });
+  expect(within(detail).getByText("Up")).toBeDefined();
+  expect(within(detail).getByText("Online")).toBeDefined();
+  expect(within(detail).getByText("just now")).toBeDefined();
+  expect(within(detail).getByRole("img", { name: "Last 1 checks: 1 up, 0 down" })).toBeDefined();
+
+  fireEvent.click(within(detail).getByRole("button", { name: "‹ Devices" }));
+  expect(screen.queryByRole("article")).toBeNull();
+});
+
+test("keeps each device's checks on this device", async () => {
+  serve(state);
+  render(<NetworkStatus />);
+  await screen.findByRole("region", { name: "Personal network (wg0)" });
+  await waitFor(() => expect(loadHistory()["personal:sponge"]?.[0]?.up).toBe(false));
 });
 
 test("says when the server can't be reached", async () => {
