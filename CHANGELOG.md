@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 - 2026-12-09
+
+### 🚀 Features
+
+- *(web)* List and detail layout like Uptime Kuma  by @wallago in [#11](https://github.com/wallago/monitor/pull/11)
+
+
+**Full Changelog**: https://github.com/wallago/monitor/compare/v0.1.1...v0.1.2
+
 ## 0.1.1 - 2026-12-09
 
 ### 🚀 Features
