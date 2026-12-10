@@ -42,6 +42,14 @@ function clock(t: number): string {
   return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** "Dec 3", in the device's time zone. */
+function day(t: number): string {
+  return new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+/** Over more than a day and a half, axis labels name days rather than times. */
+const DAYS_FROM = 36 * 3600;
+
 /** The smallest of 1, 2, 2.5 or 5 times a power of ten at or above `value`. */
 export function niceTop(value: number): number {
   if (value <= 0) {
@@ -139,13 +147,14 @@ export function ResourceChart({ title, series, format, top, note }: ResourceChar
     setHover(nearest);
   };
 
+  const label = end - start > DAYS_FROM ? day : clock;
   const ticks = [0, axisTop / 2, axisTop];
   const labels = [start, start + (end - start) / 2, end];
   const readout =
     hover === null
       ? null
       : [
-          clock(hover),
+          end - start > DAYS_FROM ? `${day(hover)} ${clock(hover)}` : clock(hover),
           ...series.map((line) => {
             const point = line.points.find((candidate) => candidate.t === hover);
             return `${line.label} ${point?.v == null ? "–" : format(point.v)}`;
@@ -163,7 +172,7 @@ export function ResourceChart({ title, series, format, top, note }: ResourceChar
         <svg
           viewBox={`0 0 ${W} ${H}`}
           role="img"
-          aria-label={`${title}, from ${clock(start)} to ${clock(end)}`}
+          aria-label={`${title}, from ${label(start)} to ${label(end)}`}
           onPointerMove={move}
           onPointerDown={move}
           onPointerLeave={() => setHover(null)}
@@ -183,7 +192,7 @@ export function ResourceChart({ title, series, format, top, note }: ResourceChar
               y={H - 6}
               textAnchor={i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"}
             >
-              {clock(t)}
+              {label(t)}
             </text>
           ))}
           {series.map((line) => (
