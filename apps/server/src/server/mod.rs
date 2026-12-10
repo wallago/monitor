@@ -16,6 +16,7 @@ use crate::{
     history::{History, SharedHistory},
     network,
     prelude::*,
+    resources,
 };
 
 /// What every handler can read.
@@ -25,6 +26,8 @@ struct AppState {
     config: Arc<Config>,
     /// What the background checks recorded.
     history: SharedHistory,
+    /// What the resource sampler gathered.
+    resources: resources::SharedStore,
 }
 
 /// Liveness probe: answers as long as the server is up.
@@ -66,18 +69,24 @@ fn routes(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/api/network", get(network_state))
         .route("/api/history", get(history))
+        .merge(resources::routes(state.resources.clone()))
         .layer(cors())
         .with_state(state)
 }
 
 /// Start web services.
-pub(super) async fn start(config: &Config, history: SharedHistory) -> Result<()> {
+pub(super) async fn start(
+    config: &Config,
+    history: SharedHistory,
+    resources: resources::SharedStore,
+) -> Result<()> {
     let (address, port) = (&config.server.address, config.server.port);
     let listener = tokio::net::TcpListener::bind(format!("{address}:{port}")).await?;
     tracing::info!("Server running");
     let routes = routes(AppState {
         config: Arc::new(config.clone()),
         history,
+        resources,
     });
     Ok(serve(listener, routes).await?)
 }
@@ -91,6 +100,7 @@ mod tests {
         AppState {
             config: Arc::new(config),
             history: SharedHistory::default(),
+            resources: resources::SharedStore::default(),
         }
     }
 

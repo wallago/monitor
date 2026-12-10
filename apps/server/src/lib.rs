@@ -16,6 +16,8 @@ pub(crate) mod history;
 pub(crate) mod network;
 /// Common types that can be glob-imported for convenience.
 pub mod prelude;
+/// This machine's CPU, GPU, memory, power, temperatures, disks and network.
+pub(crate) mod resources;
 
 /// Web layer.
 pub mod server;
@@ -42,17 +44,21 @@ pub async fn run(args: &Args) -> Result<()> {
         .map(history::Store::new)
         .transpose()?;
     let history = history::SharedHistory::default();
+    let resources = resources::SharedStore::default();
 
     // Runs until Ctrl-C or until any component stops.
     tokio::select! {
         result = tokio::signal::ctrl_c() => {
             tracing::info!("Interrupted: {:?}", result);
         },
-        result = server::start(&config, history.clone()) => {
+        result = server::start(&config, history.clone(), resources.clone()) => {
             tracing::info!("Server stopped: {:?}", result);
         },
         result = history::start(&config, store, history) => {
             tracing::info!("Background checks stopped: {:?}", result);
+        },
+        result = resources::start(&config.resources, resources) => {
+            tracing::info!("Resource sampling stopped: {:?}", result);
         },
     }
     Ok(())
