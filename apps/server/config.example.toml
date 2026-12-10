@@ -17,3 +17,16 @@ sponge = "GHHvXL/R+e/7ofeO01PC5reIrY0W7recbK2KzBjnaXg="
 # (the `headscale` group).
 [headscale]
 command = "headscale"
+
+# Background checks: every device is checked on a timer, even with the app
+# closed, and the app shows the history they build.
+[history]
+interval_secs = 60
+keep_secs     = 86400
+
+# Optional: save the history to a Supabase table (see `supabase.sql`), so it
+# survives a restart. Without it the history lives in memory.
+[history.supabase]
+url      = "https://fijxkmpacdpupekvrvbh.supabase.co"
+key_file = "/run/credentials/monitor.service/supabase-key"
+table    = "monitor_samples"

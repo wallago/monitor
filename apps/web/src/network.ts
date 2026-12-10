@@ -40,14 +40,17 @@ export interface NetworkState {
   external: ExternalNetwork;
 }
 
+/** The URL of `path` on the server at `server`, or relative to the page when it is empty. */
+export function apiUrl(path: string, server: string): string {
+  return server === "" ? path : new URL(path, `${server.replace(/\/+$/, "")}/`).href;
+}
+
 /**
  * Fetches the connection state from the server at `server`, or, when it is
  * empty, relative to the page, so it works under any base path.
  */
 export async function fetchNetworkState(signal?: AbortSignal, server = ""): Promise<NetworkState> {
-  const url =
-    server === "" ? "api/network" : new URL("api/network", `${server.replace(/\/+$/, "")}/`).href;
-  const response = await fetch(url, signal ? { signal } : {});
+  const response = await fetch(apiUrl("api/network", server), signal ? { signal } : {});
   if (!response.ok) {
     throw new Error(`Server answered ${response.status}`);
   }

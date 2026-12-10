@@ -10,6 +10,8 @@ pub mod config;
 pub mod error;
 /// Helper functions.
 pub mod help;
+/// Background checks and the uptime history they build.
+pub(crate) mod history;
 /// Connection state of the personal and external networks.
 pub(crate) mod network;
 /// Common types that can be glob-imported for convenience.
@@ -32,14 +34,25 @@ pub async fn run(args: &Args) -> Result<()> {
     better_panic::install();
     let config = Config::load(args.config.as_deref())?;
     tracing::debug!("Loaded {config:?}");
+    // A bad Supabase setting stops the server here, before it starts.
+    let store = config
+        .history
+        .supabase
+        .as_ref()
+        .map(history::Store::new)
+        .transpose()?;
+    let history = history::SharedHistory::default();
 
     // Runs until Ctrl-C or until any component stops.
     tokio::select! {
         result = tokio::signal::ctrl_c() => {
             tracing::info!("Interrupted: {:?}", result);
         },
-        result = server::start(&config) => {
+        result = server::start(&config, history.clone()) => {
             tracing::info!("Server stopped: {:?}", result);
+        },
+        result = history::start(&config, store, history) => {
+            tracing::info!("Background checks stopped: {:?}", result);
         },
     }
     Ok(())

@@ -4,6 +4,8 @@ import {
   type History,
   KEEP_SECONDS,
   loadHistory,
+  merge,
+  parseServerHistory,
   record,
   SAMPLE_SECONDS,
   saveHistory,
@@ -68,4 +70,43 @@ test("starts empty from a missing or broken history", () => {
   expect(loadHistory(memory())).toEqual({});
   expect(loadHistory(memory({ "monitor.history": "not json" }))).toEqual({});
   expect(loadHistory(memory({ "monitor.history": '{"a":[[1,"x",2]]}' }))).toEqual({ a: [] });
+});
+
+test("takes the server's checks, then this device's newer ones", () => {
+  const local: History = {
+    "personal:squid": [
+      { t: 900, up: true, age: 5 },
+      { t: 1100, up: false, age: 50 },
+    ],
+    "personal:local-only": [{ t: 1000, up: true, age: 0 }],
+  };
+  const server: History = {
+    "personal:squid": [
+      { t: 960, up: false, age: 70 },
+      { t: 1020, up: true, age: 2 },
+    ],
+  };
+  expect(merge(local, server)).toEqual({
+    "personal:squid": [
+      { t: 960, up: false, age: 70 },
+      { t: 1020, up: true, age: 2 },
+      { t: 1100, up: false, age: 50 },
+    ],
+    "personal:local-only": [{ t: 1000, up: true, age: 0 }],
+  });
+});
+
+test("reads the server's history and skips what isn't a check", () => {
+  expect(
+    parseServerHistory({
+      "personal:squid": [{ t: 1, up: true, age: null }, { t: "x" }, { t: 2, up: false }],
+      personal: { up: true },
+    }),
+  ).toEqual({
+    "personal:squid": [
+      { t: 1, up: true, age: null },
+      { t: 2, up: false, age: null },
+    ],
+  });
+  expect(parseServerHistory(null)).toEqual({});
 });

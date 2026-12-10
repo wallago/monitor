@@ -40,8 +40,7 @@ export function DeviceDetail({ device, network, now, onBack }: DeviceDetailProps
             <span>now</span>
           </span>
           <span className="muted small">
-            Checked every {SAMPLE_SECONDS === 60 ? "minute" : `${SAMPLE_SECONDS} s`} while the app
-            is open
+            Checked every {SAMPLE_SECONDS === 60 ? "minute" : `${SAMPLE_SECONDS} s`} by the server
           </span>
         </div>
         <span className={device.online ? "status-pill up" : "status-pill down"}>

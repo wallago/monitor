@@ -41,3 +41,19 @@ fn bad_config_path_exits_with_error() -> std::io::Result<()> {
     assert!(stderr.contains("/nonexistent/config.toml"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn missing_supabase_key_exits_with_error() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("server-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        "[history.supabase]\nurl = \"https://ref.supabase.co\"\nkey_file = \"/nonexistent/key\"\n",
+    )?;
+    let out = run(&["--config", &config.to_string_lossy()])?;
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("/nonexistent/key"), "{stderr}");
+    Ok(())
+}
