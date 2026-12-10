@@ -68,15 +68,30 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services.monitor.settings = {
-      server.port = lib.mkDefault 3000;
-      # Absolute paths: the service doesn't rely on its PATH to find them.
-      wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
-      headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
-      history.supabase.key_file = lib.mkIf (
-        cfg.supabaseKeyFile != null
-      ) "/run/credentials/monitor.service/supabase-key";
-    };
+    services.monitor.settings = lib.mkMerge [
+      {
+        server.port = lib.mkDefault 3000;
+        # Absolute paths: the service doesn't rely on its PATH to find them.
+        wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
+        headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
+      }
+      # Whole, so that without a key no empty `[history.supabase]` table is
+      # written: the server rejects one without `url`.
+      (lib.mkIf (cfg.supabaseKeyFile != null) {
+        history.supabase.key_file = "/run/credentials/monitor.service/supabase-key";
+      })
+    ];
+
+    assertions = [
+      {
+        assertion = cfg.supabaseKeyFile == null || cfg.settings.history.supabase ? url;
+        message = "services.monitor.supabaseKeyFile needs services.monitor.settings.history.supabase.url.";
+      }
+      {
+        assertion = !(cfg.settings ? supabase);
+        message = "services.monitor.settings.supabase: put it under settings.history.supabase (url), and the key in services.monitor.supabaseKeyFile.";
+      }
+    ];
 
     networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
       allowedTCPPorts = [ cfg.settings.server.port ];

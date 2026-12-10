@@ -108,6 +108,24 @@
                   }
                 ];
               }).config.systemd.units."monitor.service".unit;
+            # Without Supabase, the config file has no `[history]` table at all:
+            # an empty `[history.supabase]` stops the server.
+            nixos-module-without-supabase =
+              let
+                host = inputs.nixpkgs.lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    inputs.self.nixosModules.default
+                    {
+                      boot.isContainer = true;
+                      system.stateVersion = "26.05";
+                      services.monitor.enable = true;
+                    }
+                  ];
+                };
+              in
+              assert !(host.config.services.monitor.settings ? history);
+              host.config.systemd.units."monitor.service".unit;
           };
 
           devShells = {
