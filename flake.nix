@@ -89,7 +89,7 @@
           checks = {
             build = inputs.self.packages.${system}.monitor-debug;
             # The systemd unit the NixOS module writes, for a host that enables it
-            # with Headscale next to it and saves its history to Supabase.
+            # with Headscale next to it, saves its history to Supabase and reads power.
             nixos-module =
               (inputs.nixpkgs.lib.nixosSystem {
                 inherit system;
@@ -104,6 +104,7 @@
                       firewallInterfaces = [ "wg0" ];
                       settings.history.supabase.url = "https://example.supabase.co";
                       supabaseKeyFile = "/run/secrets/monitor-supabase-key";
+                      readPower = true;
                     };
                   }
                 ];
