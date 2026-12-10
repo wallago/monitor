@@ -10,6 +10,8 @@ use crate::prelude::*;
 pub(crate) mod headscale;
 /// Background checks and uptime history settings.
 pub(crate) mod history;
+/// System resources settings.
+pub(crate) mod resources;
 /// Server settings.
 pub(crate) mod server;
 /// Supabase project settings.
@@ -33,6 +35,8 @@ pub(crate) struct Config {
     /// Supabase project the history is saved to, so it survives a restart;
     /// none keeps it in memory only.
     pub(crate) supabase: Option<supabase::SupabaseConfig>,
+    /// System resources config.
+    pub(crate) resources: resources::ResourcesConfig,
 }
 
 impl Config {
