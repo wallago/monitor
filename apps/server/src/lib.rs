@@ -54,10 +54,10 @@ pub async fn run(args: &Args) -> Result<()> {
         result = server::start(&config, history.clone(), resources.clone()) => {
             tracing::info!("Server stopped: {:?}", result);
         },
-        result = history::start(&config, store, history) => {
+        result = history::start(&config, store.clone(), history) => {
             tracing::info!("Background checks stopped: {:?}", result);
         },
-        result = resources::start(&config.resources, resources) => {
+        result = resources::start(&config.resources, store, resources) => {
             tracing::info!("Resource sampling stopped: {:?}", result);
         },
     }

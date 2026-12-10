@@ -1,8 +1,9 @@
 //! This machine's resources: CPU, GPU, memory, power, temperatures, disks and network.
 //!
-//! [`start`] reads them every few seconds, turns counters into rates, keeps the
-//! last 15 minutes of samples and a day of per-minute summaries in memory, and
-//! [`routes`] serves both.
+//! [`start`] reads them every few seconds and turns counters into rates. It
+//! keeps the last 15 minutes of samples, a day of per-minute summaries and a
+//! year of per-hour ones in memory, saves the summaries to Supabase when the
+//! history has a project, and [`routes`] serves them.
 
 use std::{
     collections::VecDeque,
@@ -19,7 +20,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use crate::{config::resources::ResourcesConfig, prelude::*};
+use crate::{config::resources::ResourcesConfig, history, prelude::*};
 
 /// Readers for `/proc` and `/sys`.
 pub(crate) mod read;
@@ -28,12 +29,20 @@ use read::{Energy, Mount, Reader, Reading};
 
 /// How far back the live view goes.
 const LIVE_SECS: u64 = 15 * 60;
-/// How far back per-minute summaries go.
-const MINUTES_KEPT: usize = 24 * 60;
+/// How far back per-minute summaries go, in seconds.
+const MINUTES_SECS: u64 = 24 * 3600;
+/// How far back per-hour summaries go, in seconds.
+const HOURS_SECS: u64 = 365 * 24 * 3600;
+/// Supabase table of the per-minute summaries; see `supabase.sql`.
+const MINUTES_TABLE: &str = "resource_minutes";
+/// Supabase table of the per-hour summaries; see `supabase.sql`.
+const HOURS_TABLE: &str = "resource_hours";
+/// Summaries kept for the next try when Supabase can't be reached.
+const UNSAVED_KEPT: usize = 24 * 60;
 
 /// Rates and gauges over one interval. A value is `None` when the machine
 /// doesn't report it, or on the first sample, before there's a rate.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Metrics {
     /// CPU busy, in %.
     pub(crate) cpu_pct: Option<f64>,
@@ -220,10 +229,10 @@ pub(crate) struct Sample {
     pub(crate) metrics: Metrics,
 }
 
-/// A minute of samples: each value's mean and peak.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// A minute or an hour of samples: each value's mean and peak.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Bucket {
-    /// Start of the minute, in seconds since the Unix epoch.
+    /// Start of the minute or hour, in seconds since the Unix epoch.
     pub(crate) t: u64,
     /// Mean of each value.
     pub(crate) avg: Metrics,
@@ -289,6 +298,46 @@ impl Accumulator {
     }
 }
 
+/// The hour starting at `t`, summed up from its `minutes`: each value's mean
+/// of means, and its highest peak.
+fn summarize(t: u64, minutes: &[Bucket]) -> Bucket {
+    let mut sums = [0.0; FIELDS];
+    let mut counts = [0_u32; FIELDS];
+    let mut max = [None; FIELDS];
+    for minute in minutes {
+        let values = minute.avg.values().into_iter().zip(minute.max.values());
+        for (index, (avg, peak)) in values.enumerate() {
+            if let (Some(avg), Some(sum), Some(count)) =
+                (avg, sums.get_mut(index), counts.get_mut(index))
+            {
+                *sum += avg;
+                *count += 1;
+            }
+            if let (Some(peak), Some(slot)) = (peak, max.get_mut(index)) {
+                *slot = Some(slot.map_or(peak, |slot: f64| slot.max(peak)));
+            }
+        }
+    }
+    let mut avg = [None; FIELDS];
+    for (index, slot) in avg.iter_mut().enumerate() {
+        if let (Some(&sum), Some(&count)) = (sums.get(index), counts.get(index))
+            && count > 0
+        {
+            *slot = Some(sum / f64::from(count));
+        }
+    }
+    Bucket {
+        t,
+        avg: Metrics::from_values(avg),
+        max: Metrics::from_values(max),
+    }
+}
+
+/// Start of the hour `t` falls in.
+const fn hour_of(t: u64) -> u64 {
+    t - t % 3600
+}
+
 /// What the sampler has gathered, shared with the routes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Store {
@@ -304,6 +353,12 @@ pub(crate) struct Store {
     minutes: VecDeque<Bucket>,
     /// The minute in progress.
     current: Option<Accumulator>,
+    /// Finished hours, oldest first.
+    hours: VecDeque<Bucket>,
+    /// Minutes not yet saved to Supabase.
+    unsaved_minutes: Vec<Bucket>,
+    /// Hours not yet saved to Supabase.
+    unsaved_hours: Vec<Bucket>,
     /// Space on each configured mount, at the last sample.
     mounts: Vec<Mount>,
 }
@@ -324,17 +379,66 @@ impl Store {
         match &mut self.current {
             Some(current) if current.t == minute => current.add(&sample.metrics),
             current => {
-                if let Some(done) = current.take() {
-                    self.minutes.push_back(done.bucket());
-                    while self.minutes.len() > MINUTES_KEPT {
-                        self.minutes.pop_front();
-                    }
-                }
+                let done = current.take().map(|done| done.bucket());
                 let mut next = Accumulator::new(minute);
                 next.add(&sample.metrics);
                 *current = Some(next);
+                if let Some(done) = done {
+                    self.finish_minute(&done, minute);
+                }
             }
         }
+    }
+
+    /// Files a finished minute, and its hour once `next` starts another.
+    fn finish_minute(&mut self, done: &Bucket, next: u64) {
+        let done = *done;
+        self.minutes.push_back(done);
+        self.unsaved_minutes.push(done);
+        let oldest = done.t.saturating_sub(MINUTES_SECS);
+        while self.minutes.front().is_some_and(|first| first.t < oldest) {
+            self.minutes.pop_front();
+        }
+        let hour = hour_of(done.t);
+        if hour_of(next) != hour {
+            let minutes: Vec<Bucket> = self
+                .minutes
+                .iter()
+                .filter(|minute| hour_of(minute.t) == hour)
+                .copied()
+                .collect();
+            let summary = summarize(hour, &minutes);
+            self.hours.retain(|kept| kept.t != hour);
+            self.hours.push_back(summary);
+            self.unsaved_hours.push(summary);
+            let oldest = hour.saturating_sub(HOURS_SECS);
+            while self.hours.front().is_some_and(|first| first.t < oldest) {
+                self.hours.pop_front();
+            }
+        }
+    }
+
+    /// Hours from `since` on, the one in progress last.
+    fn hours_since(&self, since: u64) -> Vec<Bucket> {
+        let current = self.current.as_ref().map(Accumulator::bucket);
+        let in_progress = current.map(|minute| {
+            let hour = hour_of(minute.t);
+            let minutes: Vec<Bucket> = self
+                .minutes
+                .iter()
+                .copied()
+                .chain(current)
+                .filter(|kept| hour_of(kept.t) == hour)
+                .collect();
+            summarize(hour, &minutes)
+        });
+        self.hours
+            .iter()
+            .copied()
+            .filter(|hour| in_progress.is_none_or(|current| hour.t != current.t))
+            .chain(in_progress)
+            .filter(|hour| hour.t >= since)
+            .collect()
     }
 
     /// Minutes from `since` on, the one in progress last.
@@ -355,12 +459,108 @@ fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Samples this machine every `interval_secs` into `store`, until the process stops.
+/// A summary as saved to Supabase.
+#[derive(Debug, Serialize, Deserialize)]
+struct Row {
+    /// Machine name.
+    host: String,
+    /// The summary.
+    #[serde(flatten)]
+    bucket: Bucket,
+}
+
+/// Loads `host`'s saved minutes and hours from `db` into `store`.
+async fn load(db: &history::Store, host: &str, store: &SharedStore) -> Result<()> {
+    let now = unix_now();
+    let query = |since: u64| {
+        vec![
+            ("select", "host,t,avg,max".to_string()),
+            ("host", format!("eq.{host}")),
+            ("t", format!("gte.{since}")),
+            ("order", "t.asc".to_string()),
+        ]
+    };
+    let minutes: Vec<Row> = db
+        .select(MINUTES_TABLE, &query(now.saturating_sub(MINUTES_SECS)))
+        .await?;
+    let hours: Vec<Row> = db
+        .select(HOURS_TABLE, &query(now.saturating_sub(HOURS_SECS)))
+        .await?;
+    let mut store = store.write().await;
+    store.minutes = minutes.into_iter().map(|row| row.bucket).collect();
+    store.hours = hours.into_iter().map(|row| row.bucket).collect();
+    Ok(())
+}
+
+/// Saves the summaries `store` hasn't saved yet to `db`, keeping those it
+/// couldn't for the next try, and drops saved ones past their age.
+async fn save(db: &history::Store, host: &str, store: &SharedStore) {
+    let (minutes, hours) = {
+        let mut store = store.write().await;
+        (
+            std::mem::take(&mut store.unsaved_minutes),
+            std::mem::take(&mut store.unsaved_hours),
+        )
+    };
+    let rows = |buckets: &[Bucket]| -> Vec<Row> {
+        buckets
+            .iter()
+            .map(|bucket| Row {
+                host: host.to_string(),
+                bucket: *bucket,
+            })
+            .collect()
+    };
+    let mut failed = (Vec::new(), Vec::new());
+    if let Err(error) = db.upsert(MINUTES_TABLE, &rows(&minutes), "host,t").await {
+        tracing::warn!("Could not save {} resource minutes: {error}", minutes.len());
+        failed.0 = minutes;
+    }
+    if !hours.is_empty() {
+        match db.upsert(HOURS_TABLE, &rows(&hours), "host,t").await {
+            Ok(()) => {
+                // Once an hour: drop what has aged out.
+                let now = unix_now();
+                for (table, keep) in [(MINUTES_TABLE, MINUTES_SECS), (HOURS_TABLE, HOURS_SECS)] {
+                    let before = now.saturating_sub(keep);
+                    if let Err(error) = db.delete(table, &[("t", format!("lt.{before}"))]).await {
+                        tracing::warn!("Could not drop old rows of {table}: {error}");
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!("Could not save {} resource hours: {error}", hours.len());
+                failed.1 = hours;
+            }
+        }
+    }
+    if !failed.0.is_empty() || !failed.1.is_empty() {
+        let mut guard = store.write().await;
+        let store = &mut *guard;
+        for (kept, unsaved) in [
+            (failed.0, &mut store.unsaved_minutes),
+            (failed.1, &mut store.unsaved_hours),
+        ] {
+            let newer = std::mem::replace(unsaved, kept);
+            unsaved.extend(newer);
+            let excess = unsaved.len().saturating_sub(UNSAVED_KEPT);
+            unsaved.drain(..excess);
+        }
+    }
+}
+
+/// Samples this machine every `interval_secs` into `store`, until the process
+/// stops. With a Supabase `db`, loads the saved summaries first and saves each
+/// new one to it.
 ///
 /// # Errors
 ///
-/// Never in practice: a reading that fails is logged and skipped.
-pub(crate) async fn start(config: &ResourcesConfig, store: SharedStore) -> Result<()> {
+/// Never in practice: a reading or a save that fails is logged and retried.
+pub(crate) async fn start(
+    config: &ResourcesConfig,
+    db: Option<history::Store>,
+    store: SharedStore,
+) -> Result<()> {
     if !config.enable {
         // Off: let the other components run on.
         std::future::pending::<()>().await;
@@ -368,12 +568,18 @@ pub(crate) async fn start(config: &ResourcesConfig, store: SharedStore) -> Resul
     }
     let reader = Reader::new("/", config.interfaces.clone());
     let interval_secs = config.interval_secs.max(1);
+    let host = reader
+        .hostname()
+        .unwrap_or_else(|| "this machine".to_string());
     {
         let mut store = store.write().await;
-        store.host = reader
-            .hostname()
-            .unwrap_or_else(|| "this machine".to_string());
+        store.host.clone_from(&host);
         store.interval_secs = interval_secs;
+    }
+    if let Some(db) = &db
+        && let Err(error) = load(db, &host, &store).await
+    {
+        tracing::warn!("Could not load the resource history: {error}");
     }
     let mut ticks = tokio::time::interval(Duration::from_secs(interval_secs));
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -394,14 +600,20 @@ pub(crate) async fn start(config: &ResourcesConfig, store: SharedStore) -> Resul
             t: unix_now(),
             metrics: Metrics::between(before, &reading, now.duration_since(*at).as_secs_f64()),
         });
-        let mut store = store.write().await;
-        store.uptime_secs = reading.uptime_secs;
-        store.mounts = mounts;
+        let mut written = store.write().await;
+        written.uptime_secs = reading.uptime_secs;
+        written.mounts = mounts;
         if let Some(sample) = sample {
-            store.push(&sample);
+            written.push(&sample);
         }
-        drop(store);
+        let due = !written.unsaved_minutes.is_empty();
+        drop(written);
         previous = Some((now, reading));
+        if let Some(db) = &db
+            && due
+        {
+            save(db, &host, &store).await;
+        }
     }
 }
 
@@ -425,16 +637,16 @@ struct LiveState {
 /// Query of `/api/resources/history`.
 #[derive(Debug, Deserialize)]
 struct HistoryQuery {
-    /// `1h` or `24h`.
+    /// `1h`, `24h`, `7d` or `30d`.
     range: String,
 }
 
-/// Per-minute summaries over a range, as served by `/api/resources/history`.
+/// Summaries over a range, as served by `/api/resources/history`.
 #[derive(Debug, Serialize)]
 struct History {
     /// The range asked for.
     range: String,
-    /// One per minute, oldest first.
+    /// One per minute up to a day, one per hour past that; oldest first.
     buckets: Vec<Bucket>,
 }
 
@@ -456,20 +668,21 @@ async fn history(
     State(store): State<SharedStore>,
     Query(query): Query<HistoryQuery>,
 ) -> std::result::Result<Json<History>, (StatusCode, String)> {
-    let secs = match query.range.as_str() {
-        "1h" => 3600,
-        "24h" => 86_400,
+    let now = unix_now();
+    let store = store.read().await;
+    let buckets = match query.range.as_str() {
+        "1h" => store.minutes_since(now.saturating_sub(3600)),
+        "24h" => store.minutes_since(now.saturating_sub(86_400)),
+        "7d" => store.hours_since(now.saturating_sub(7 * 86_400)),
+        "30d" => store.hours_since(now.saturating_sub(30 * 86_400)),
         other => {
             return Err((
                 StatusCode::BAD_REQUEST,
-                format!("unknown range `{other}`: use 1h or 24h"),
+                format!("unknown range `{other}`: use 1h, 24h, 7d or 30d"),
             ));
         }
     };
-    let buckets = store
-        .read()
-        .await
-        .minutes_since(unix_now().saturating_sub(secs));
+    drop(store);
     Ok(Json(History {
         range: query.range,
         buckets,
@@ -589,6 +802,55 @@ mod tests {
     }
 
     #[test]
+    fn hours_sum_up_their_minutes() {
+        let mut store = Store::default();
+        // Two minutes in the first hour, then one in the next.
+        store.push(&cpu_sample(3600, 10.0));
+        store.push(&cpu_sample(3660, 30.0));
+        store.push(&cpu_sample(7200, 50.0));
+        let hour = store.hours.front().copied();
+        assert_eq!(hour.map(|hour| hour.t), Some(3600));
+        assert_eq!(hour.and_then(|hour| hour.avg.cpu_pct), Some(20.0));
+        assert_eq!(hour.and_then(|hour| hour.max.cpu_pct), Some(30.0));
+        assert_eq!(store.unsaved_hours.len(), 1);
+        assert_eq!(store.unsaved_minutes.len(), 2);
+        // The hour in progress comes last, from its minutes so far.
+        let hours = store.hours_since(0);
+        assert_eq!(
+            hours
+                .iter()
+                .map(|hour| (hour.t, hour.avg.cpu_pct))
+                .collect::<Vec<_>>(),
+            vec![(3600, Some(20.0)), (7200, Some(50.0))]
+        );
+    }
+
+    #[test]
+    fn rows_hold_the_host_and_both_summaries() -> std::result::Result<(), serde_json::Error> {
+        let row = Row {
+            host: "coral".to_string(),
+            bucket: Bucket {
+                t: 60,
+                avg: Metrics::default(),
+                max: Metrics::default(),
+            },
+        };
+        let json = serde_json::to_value(&row)?;
+        assert_eq!(
+            json.get("host").and_then(|host| host.as_str()),
+            Some("coral")
+        );
+        assert_eq!(json.get("t").and_then(serde_json::Value::as_u64), Some(60));
+        assert!(
+            json.get("avg").is_some_and(serde_json::Value::is_object),
+            "{json}"
+        );
+        let back: Row = serde_json::from_value(json)?;
+        assert_eq!(back.bucket.t, 60);
+        Ok(())
+    }
+
+    #[test]
     fn live_keeps_fifteen_minutes() {
         let mut store = Store::default();
         for t in (0..=2000).step_by(5) {
@@ -642,6 +904,8 @@ mod tests {
             response.is_some_and(|(_, body)| body.contains(r#""buckets":[]"#)),
             "no empty buckets"
         );
+        let response = get_body("/api/resources/history?range=30d").await;
+        assert_eq!(response.map(|(status, _)| status), Some(StatusCode::OK));
         let response = get_body("/api/resources/history?range=2y").await;
         assert_eq!(
             response.map(|(status, _)| status),
