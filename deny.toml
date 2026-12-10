@@ -16,6 +16,11 @@ allow = [
   "Zlib",
   "ISC",
 ]
+exceptions = [
+  # Mozilla's root certificates, as data, which rustls-platform-verifier
+  # (through reqwest) falls back on where the system has none.
+  { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
 
 [sources]
 # block dependencies from unknown registries

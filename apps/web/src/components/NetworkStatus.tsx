@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
   deviceId,
+  fetchHistory,
   type History,
   loadHistory,
+  merge,
   type Observed,
   record,
   saveHistory,
@@ -13,6 +15,9 @@ import { DeviceList, type NetworkGroup } from "./DeviceList";
 
 /** How often the state is refreshed, in milliseconds. */
 const REFRESH_MS = 10_000;
+
+/** How often the server's history is fetched again, in milliseconds. */
+const HISTORY_MS = 5 * 60_000;
 
 /** How many round trips the average ping is taken over. */
 const PINGS = 30;
@@ -57,6 +62,36 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
     const timer = setInterval(load, REFRESH_MS);
     return () => {
       clearInterval(timer);
+      controller.abort();
+    };
+  }, [server]);
+
+  // The server checks while the app is closed: take its history on opening,
+  // on coming back to the app, and now and then while open.
+  useEffect(() => {
+    const controller = new AbortController();
+    const sync = () => {
+      fetchHistory(controller.signal, server).then((recorded) => {
+        if (recorded !== null && !controller.signal.aborted) {
+          setHistory((past) => {
+            const merged = merge(past, recorded);
+            saveHistory(merged);
+            return merged;
+          });
+        }
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        sync();
+      }
+    };
+    sync();
+    const timer = setInterval(sync, HISTORY_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
       controller.abort();
     };
   }, [server]);

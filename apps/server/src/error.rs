@@ -11,6 +11,9 @@ pub enum Error {
     /// Error that may occur while loading the application config file.
     #[error("Config file error: `{0}`")]
     Config(String),
+    /// Error that may occur while talking to Supabase.
+    #[error("HTTP error: `{0}`")]
+    Http(#[from] reqwest::Error),
 }
 
 /// Type alias for the standard [`Result`] type.

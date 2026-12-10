@@ -11,7 +11,21 @@ use axum::{
 };
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::{config::Config, network, prelude::*};
+use crate::{
+    config::Config,
+    history::{History, SharedHistory},
+    network,
+    prelude::*,
+};
+
+/// What every handler can read.
+#[derive(Clone, Debug)]
+struct AppState {
+    /// The loaded config.
+    config: Arc<Config>,
+    /// What the background checks recorded.
+    history: SharedHistory,
+}
 
 /// Liveness probe: answers as long as the server is up.
 async fn health() -> StatusCode {
@@ -19,8 +33,13 @@ async fn health() -> StatusCode {
 }
 
 /// Connection state of the personal and external networks.
-async fn network_state(State(config): State<Arc<Config>>) -> Json<network::NetworkState> {
-    Json(network::state(&config).await)
+async fn network_state(State(state): State<AppState>) -> Json<network::NetworkState> {
+    Json(network::state(&state.config).await)
+}
+
+/// Every device's past checks, by device id, oldest first.
+async fn history(State(state): State<AppState>) -> Json<History> {
+    Json(state.history.read().await.clone())
 }
 
 /// Origins of the Tauri app's page: `tauri://localhost` on Linux and macOS,
@@ -42,26 +61,38 @@ fn cors() -> CorsLayer {
 }
 
 /// Global server routes.
-fn routes(config: Arc<Config>) -> Router {
+fn routes(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/network", get(network_state))
+        .route("/api/history", get(history))
         .layer(cors())
-        .with_state(config)
+        .with_state(state)
 }
 
 /// Start web services.
-pub(super) async fn start(config: &Config) -> Result<()> {
+pub(super) async fn start(config: &Config, history: SharedHistory) -> Result<()> {
     let (address, port) = (&config.server.address, config.server.port);
     let listener = tokio::net::TcpListener::bind(format!("{address}:{port}")).await?;
     tracing::info!("Server running");
-    let routes = routes(Arc::new(config.clone()));
+    let routes = routes(AppState {
+        config: Arc::new(config.clone()),
+        history,
+    });
     Ok(serve(listener, routes).await?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The handlers' state for `config`, with no history yet.
+    fn app_state(config: Config) -> AppState {
+        AppState {
+            config: Arc::new(config),
+            history: SharedHistory::default(),
+        }
+    }
 
     /// The `Access-Control-Allow-Origin` the server answers a request from `origin` with.
     async fn allowed_origin(origin: &str) -> Option<HeaderValue> {
@@ -71,7 +102,7 @@ mod tests {
             .header("origin", origin)
             .body(axum::body::Body::empty())
             .ok()?;
-        let response = routes(Arc::new(Config::default()))
+        let response = routes(app_state(Config::default()))
             .oneshot(request)
             .await
             .ok()?;
@@ -102,8 +133,26 @@ mod tests {
         let mut config = Config::default();
         config.wireguard.command = "/nonexistent/wg".to_string();
         config.headscale.command = "/nonexistent/headscale".to_string();
-        let Json(state) = network_state(State(Arc::new(config))).await;
+        let Json(state) = network_state(State(app_state(config))).await;
         assert!(!state.personal.up);
         assert!(!state.external.up);
+    }
+
+    #[tokio::test]
+    async fn history_serves_what_the_checks_recorded() {
+        let state = app_state(Config::default());
+        state.history.write().await.insert(
+            "personal:squid".to_string(),
+            vec![crate::history::Sample {
+                t: 1000,
+                up: true,
+                age: Some(5),
+            }],
+        );
+        let Json(served) = history(State(state)).await;
+        assert_eq!(
+            serde_json::to_string(&served).ok().as_deref(),
+            Some(r#"{"personal:squid":[{"t":1000,"up":true,"age":5}]}"#)
+        );
     }
 }

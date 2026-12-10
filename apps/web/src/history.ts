@@ -1,7 +1,11 @@
 /**
- * Each device's past states, kept on this device: the server only reports the
- * present, so uptime and heartbeats are built from what this app has seen.
+ * Each device's past states. The server checks every device in the background
+ * and serves what it recorded; this device keeps a copy, and adds its own
+ * checks while the app is open, so it still has a history when the server
+ * is out of reach or doesn't record one.
  */
+
+import { apiUrl } from "./network";
 
 /** One check of one device. */
 export interface Sample {
@@ -119,6 +123,59 @@ export function saveHistory(history: History, storage: HistoryStorage = localSto
   } catch {
     // Over quota: the history still lives in memory until the page closes.
   }
+}
+
+/**
+ * The history the server recorded, or null if it can't be had, such as from a
+ * server too old to record one.
+ */
+export async function fetchHistory(signal?: AbortSignal, server = ""): Promise<History | null> {
+  try {
+    const response = await fetch(apiUrl("api/history", server), signal ? { signal } : {});
+    return response.ok ? parseServerHistory(await response.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The samples in what `/api/history` answered, skipping anything else. */
+export function parseServerHistory(body: unknown): History {
+  const history: History = {};
+  if (typeof body !== "object" || body === null) {
+    return history;
+  }
+  for (const [id, samples] of Object.entries(body)) {
+    if (Array.isArray(samples)) {
+      history[id] = samples.flatMap(toSample);
+    }
+  }
+  return history;
+}
+
+/**
+ * The server's history, plus the checks this device made after the server's
+ * last one of each device, and the devices only this device has seen.
+ */
+export function merge(local: History, server: History): History {
+  const merged: History = { ...local };
+  for (const [id, samples] of Object.entries(server)) {
+    const last = samples[samples.length - 1];
+    const newer = last === undefined ? [] : (local[id] ?? []).filter((sample) => sample.t > last.t);
+    merged[id] = last === undefined ? (local[id] ?? []) : [...samples, ...newer];
+  }
+  return merged;
+}
+
+/** `value` as a sample, if it is one as the server sends it: `{ t, up, age }`. */
+function toSample(value: unknown): Sample[] {
+  if (typeof value !== "object" || value === null) {
+    return [];
+  }
+  const { t, up, age } = value as Record<string, unknown>;
+  if (typeof t !== "number" || typeof up !== "boolean") {
+    return [];
+  }
+  return [{ t, up, age: typeof age === "number" ? age : null }];
 }
 
 /** Whether `value` is a stored sample. */

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { loadHistory } from "../history";
+import { type History, loadHistory } from "../history";
 import type { NetworkState } from "../network";
 import { NetworkStatus } from "./NetworkStatus";
 
@@ -9,9 +9,14 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** Answers every fetch with `body`. */
-function serve(body: NetworkState) {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
+/** Answers `/api/network` with `body` and `/api/history` with `history`. */
+function serve(body: NetworkState, history: History = {}) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve(new Response(JSON.stringify(url.endsWith("api/history") ? history : body))),
+    ),
+  );
 }
 
 const now = Math.floor(Date.now() / 1000);
@@ -80,6 +85,22 @@ test("keeps each device's checks on this device", async () => {
   render(<NetworkStatus />);
   await screen.findByRole("region", { name: "Personal network (wg0)" });
   await waitFor(() => expect(loadHistory()["personal:sponge"]?.[0]?.up).toBe(false));
+});
+
+test("shows the checks the server made while the app was closed", async () => {
+  serve(state, {
+    "personal:squid": [
+      { t: now - 120, up: false, age: 400 },
+      { t: now - 60, up: true, age: 10 },
+    ],
+  });
+  render(<NetworkStatus />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /squid/ }));
+  const detail = screen.getByRole("article", { name: "squid" });
+  await waitFor(() =>
+    expect(within(detail).getByRole("img", { name: "Last 3 checks: 2 up, 1 down" })).toBeDefined(),
+  );
 });
 
 test("says when the server can't be reached", async () => {

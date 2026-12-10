@@ -8,6 +8,8 @@ use crate::prelude::*;
 
 /// External network (Headscale) settings.
 pub(crate) mod headscale;
+/// Background checks and uptime history settings.
+pub(crate) mod history;
 /// Server settings.
 pub(crate) mod server;
 /// Personal network (`WireGuard`) settings.
@@ -24,6 +26,8 @@ pub(crate) struct Config {
     pub(crate) wireguard: wireguard::WireguardConfig,
     /// External network config.
     pub(crate) headscale: headscale::HeadscaleConfig,
+    /// Background checks config.
+    pub(crate) history: history::HistoryConfig,
 }
 
 impl Config {

@@ -47,6 +47,18 @@ in
       description = "Log verbosity, passed as repeated `-v`: 0 warnings, 1 info, 2 debug, 3 traces.";
     };
 
+    supabaseKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/monitor-supabase-key";
+      description = ''
+        File holding the Supabase project's secret key, such as a sops secret.
+        With `settings.history.supabase.url`, the server saves its checks to
+        Supabase. The service reads it as a credential, so it stays readable by
+        root only.
+      '';
+    };
+
     firewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -61,6 +73,9 @@ in
       # Absolute paths: the service doesn't rely on its PATH to find them.
       wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
       headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
+      history.supabase.key_file = lib.mkIf (
+        cfg.supabaseKeyFile != null
+      ) "/run/credentials/monitor.service/supabase-key";
     };
 
     networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
@@ -82,6 +97,7 @@ in
           ++ lib.optional (cfg.verbose > 0) "-${lib.strings.replicate cfg.verbose "v"}"
         );
         Restart = "on-failure";
+        LoadCredential = lib.optional (cfg.supabaseKeyFile != null) "supabase-key:${cfg.supabaseKeyFile}";
         DynamicUser = true;
         # `wg show` reads the interface over netlink, which needs CAP_NET_ADMIN.
         AmbientCapabilities = [ "CAP_NET_ADMIN" ];
