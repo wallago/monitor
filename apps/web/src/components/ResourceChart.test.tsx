@@ -48,3 +48,25 @@ test("draws each series with its legend", () => {
   expect(screen.getByText("avg 10%")).toBeDefined();
   expect(screen.getByText("Point at the chart to read a value.")).toBeDefined();
 });
+
+test("names days on the axis over a week", () => {
+  const week = 7 * 86400;
+  render(
+    <ResourceChart
+      title="Power"
+      format={(value) => `${value} W`}
+      series={[
+        {
+          label: "CPU package",
+          color: "green",
+          points: [
+            { t: 0, v: 10, peak: 20 },
+            { t: week, v: 12, peak: 30 },
+          ],
+        },
+      ]}
+    />,
+  );
+  const last = new Date(week * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+  expect(screen.getByRole("img").getAttribute("aria-label")).toContain(`to ${last}`);
+});

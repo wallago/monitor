@@ -31,7 +31,13 @@ interface ResourcesProps {
 }
 
 /** What each range button says. */
-const RANGE_LABELS: Record<Range, string> = { live: "Live", "1h": "1 h", "24h": "24 h" };
+const RANGE_LABELS: Record<Range, string> = {
+  live: "Live",
+  "1h": "1 h",
+  "24h": "24 h",
+  "7d": "7 d",
+  "30d": "30 d",
+};
 
 /** "14%". */
 const percent = (value: number) => `${Math.round(value)}%`;
@@ -108,7 +114,7 @@ export function Resources({ server = "", active = true }: ResourcesProps) {
     points: points(key),
   });
   const power = points("package_w");
-  const step = range === "live" ? live.interval_secs : 60;
+  const step = { live: live.interval_secs, "1h": 60, "24h": 60, "7d": 3600, "30d": 3600 }[range];
   const known = power.flatMap((point) => (point.v === null ? [] : [point.v]));
   const peak = Math.max(0, ...power.map((point) => point.peak ?? point.v ?? 0));
   const powerNote =

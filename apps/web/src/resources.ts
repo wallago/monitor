@@ -34,7 +34,7 @@ export interface Sample extends Metrics {
   t: number;
 }
 
-/** A minute of samples: each value's mean and peak. */
+/** A minute or an hour of samples: each value's mean and peak. */
 export interface Bucket {
   /** Start of the minute, in seconds since the Unix epoch. */
   t: number;
@@ -63,12 +63,12 @@ export interface LiveState {
 /** What `/api/resources/history` answers. */
 export interface ResourceHistory {
   range: string;
-  /** One per minute, oldest first. */
+  /** One per minute up to a day, one per hour past that; oldest first. */
   buckets: Bucket[];
 }
 
 /** The time spans the page offers. */
-export const RANGES = ["live", "1h", "24h"] as const;
+export const RANGES = ["live", "1h", "24h", "7d", "30d"] as const;
 
 /** One of {@link RANGES}. */
 export type Range = (typeof RANGES)[number];
@@ -92,7 +92,7 @@ export function fetchLive(signal?: AbortSignal, server = ""): Promise<LiveState>
   return getJson("api/resources", server, signal);
 }
 
-/** Per-minute summaries over `range`. */
+/** Summaries over `range`: per minute up to a day, per hour past that. */
 export function fetchHistory(
   range: Exclude<Range, "live">,
   signal?: AbortSignal,
