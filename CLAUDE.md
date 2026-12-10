@@ -29,7 +29,7 @@ after the repo-wide checks.
 - `tests/cli.rs`: runs the built binary the way a user would.
 - `src/server/`: axum server and its `/health` probe; routes are added in `routes()`.
 - `src/history/`: checks every device on a timer and keeps their past states,
-  served at `/api/history`; with `[history.supabase]` it saves them to
+  served at `/api/history`; with `[supabase]` it saves them to
   Supabase over its REST API (`supabase.sql` creates the table).
 - `index.html`: the page shell Vite serves and builds; the app mounts on `#root`.
 - `src/main.tsx`: mounts `App`. Keep it thin.

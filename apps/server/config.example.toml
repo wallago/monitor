@@ -26,7 +26,7 @@ keep_secs     = 86400
 
 # Optional: save the history to a Supabase table (see `supabase.sql`), so it
 # survives a restart. Without it the history lives in memory.
-[history.supabase]
+[supabase]
 url      = "https://fijxkmpacdpupekvrvbh.supabase.co"
 key_file = "/run/credentials/monitor.service/supabase-key"
 table    = "monitor_samples"
