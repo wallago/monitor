@@ -850,6 +850,117 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn summaries_wait_for_the_next_try_when_supabase_is_down() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "{}-{}-resources-down",
+            env!("CARGO_PKG_NAME"),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, "key")?;
+        // Nothing listens on port 9 of the loopback.
+        let db = history::Store::new(&crate::config::supabase::SupabaseConfig {
+            url: "http://127.0.0.1:9".to_string(),
+            key_file: Some(key_file),
+            table: "monitor_samples".to_string(),
+        })?;
+        let store = SharedStore::default();
+        {
+            let mut store = store.write().await;
+            store.push(&cpu_sample(3600, 10.0));
+            store.push(&cpu_sample(3660, 20.0));
+            store.push(&cpu_sample(7200, 30.0));
+        }
+        assert!(load(&db, "coral", &store).await.is_err());
+        save(&db, "coral", &store).await;
+        let store = store.read().await;
+        assert_eq!(
+            store
+                .unsaved_minutes
+                .iter()
+                .map(|minute| minute.t)
+                .collect::<Vec<_>>(),
+            vec![3600, 3660]
+        );
+        assert_eq!(store.unsaved_hours.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the local stack: `just server::test-live` runs it"]
+    async fn summaries_round_trip_through_the_schema() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "{}-{}-resources-live",
+            env!("CARGO_PKG_NAME"),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, history::local_secret_key()?)?;
+        let db = history::Store::new(&crate::config::supabase::SupabaseConfig {
+            url: "http://127.0.0.1:54321".to_string(),
+            key_file: Some(key_file),
+            table: "monitor_samples".to_string(),
+        })?;
+        // A host of its own, and minutes and an hour from now, so load finds them.
+        let host = format!("live-test-{}", std::process::id());
+        let now = unix_now();
+        let hour = hour_of(now) - 3600;
+        let store = SharedStore::default();
+        {
+            let mut store = store.write().await;
+            store.push(&cpu_sample(hour, 10.0));
+            store.push(&cpu_sample(hour + 60, 30.0));
+            store.push(&cpu_sample(hour + 3600, 50.0));
+        }
+        save(&db, &host, &store).await;
+        assert!(
+            store.read().await.unsaved_minutes.is_empty(),
+            "minutes not saved"
+        );
+        assert!(
+            store.read().await.unsaved_hours.is_empty(),
+            "hours not saved"
+        );
+        // Saving the same rows again is a no-op, not a conflict.
+        let again = SharedStore::default();
+        {
+            let mut again = again.write().await;
+            again.unsaved_minutes = store.read().await.minutes.iter().copied().collect();
+        }
+        save(&db, &host, &again).await;
+        assert!(
+            again.read().await.unsaved_minutes.is_empty(),
+            "a retry failed"
+        );
+
+        let loaded = SharedStore::default();
+        load(&db, &host, &loaded).await?;
+        let loaded = loaded.read().await;
+        assert_eq!(
+            loaded
+                .minutes
+                .iter()
+                .map(|minute| (minute.t, minute.avg.cpu_pct))
+                .collect::<Vec<_>>(),
+            vec![(hour, Some(10.0)), (hour + 60, Some(30.0))]
+        );
+        assert_eq!(
+            loaded
+                .hours
+                .iter()
+                .map(|hour| (hour.t, hour.max.cpu_pct))
+                .collect::<Vec<_>>(),
+            vec![(hour, Some(30.0))]
+        );
+        for table in [MINUTES_TABLE, HOURS_TABLE] {
+            db.delete(table, &[("host", format!("eq.{host}"))]).await?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn live_keeps_fifteen_minutes() {
         let mut store = Store::default();

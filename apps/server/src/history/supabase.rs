@@ -239,6 +239,24 @@ impl Store {
 }
 
 #[cfg(test)]
+/// The local stack's secret key, as `supabase status` prints it: older
+/// CLIs only print the legacy `SERVICE_ROLE_KEY`, which works the same.
+pub(crate) fn local_secret_key() -> Result<String> {
+    let out = std::process::Command::new("supabase")
+        .args(["status", "--output", "env"])
+        .output()?;
+    let env = String::from_utf8_lossy(&out.stdout);
+    let find = |name: &str| {
+        env.lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+            .map(|key| key.trim_matches('"').to_string())
+    };
+    find("SECRET_KEY")
+        .or_else(|| find("SERVICE_ROLE_KEY"))
+        .ok_or_else(|| Error::Config("`supabase status` has no secret key".to_string()))
+}
+
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
@@ -296,23 +314,6 @@ mod tests {
         let store = Store::new(&config)?;
         assert!(store.load(0).await.is_err());
         Ok(())
-    }
-
-    /// The local stack's secret key, as `supabase status` prints it: older
-    /// CLIs only print the legacy `SERVICE_ROLE_KEY`, which works the same.
-    fn local_secret_key() -> Result<String> {
-        let out = std::process::Command::new("supabase")
-            .args(["status", "--output", "env"])
-            .output()?;
-        let env = String::from_utf8_lossy(&out.stdout);
-        let find = |name: &str| {
-            env.lines()
-                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-                .map(|key| key.trim_matches('"').to_string())
-        };
-        find("SECRET_KEY")
-            .or_else(|| find("SERVICE_ROLE_KEY"))
-            .ok_or_else(|| Error::Config("`supabase status` has no secret key".to_string()))
     }
 
     #[tokio::test]

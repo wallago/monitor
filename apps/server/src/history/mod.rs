@@ -16,6 +16,8 @@ use crate::{
 mod supabase;
 
 pub(crate) use supabase::Store;
+#[cfg(test)]
+pub(crate) use supabase::local_secret_key;
 
 /// One check of one device.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
