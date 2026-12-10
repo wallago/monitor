@@ -10,6 +10,8 @@ use crate::prelude::*;
 pub(crate) mod headscale;
 /// Background checks and uptime history settings.
 pub(crate) mod history;
+/// System resources settings.
+pub(crate) mod resources;
 /// Server settings.
 pub(crate) mod server;
 /// Personal network (`WireGuard`) settings.
@@ -28,6 +30,8 @@ pub(crate) struct Config {
     pub(crate) headscale: headscale::HeadscaleConfig,
     /// Background checks config.
     pub(crate) history: history::HistoryConfig,
+    /// System resources config.
+    pub(crate) resources: resources::ResourcesConfig,
 }
 
 impl Config {

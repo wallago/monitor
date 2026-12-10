@@ -30,3 +30,13 @@ keep_secs     = 86400
 url      = "https://fijxkmpacdpupekvrvbh.supabase.co"
 key_file = "/run/credentials/monitor.service/supabase-key"
 table    = "monitor_samples"
+
+# This machine's CPU, GPU, memory, power, temperatures, disks and network.
+# Package and iGPU power (Intel RAPL) need read access to
+# /sys/class/powercap/intel-rapl:*/energy_uj, root-only by default.
+[resources]
+enable        = true
+interval_secs = 5
+mounts        = ["/"]
+# Empty: every interface but `lo`.
+interfaces = []
