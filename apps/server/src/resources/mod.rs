@@ -850,6 +850,44 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn summaries_wait_for_the_next_try_when_supabase_is_down() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "{}-{}-resources-down",
+            env!("CARGO_PKG_NAME"),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, "key")?;
+        // Nothing listens on port 9 of the loopback.
+        let db = history::Store::new(&crate::config::history::SupabaseConfig {
+            url: "http://127.0.0.1:9".to_string(),
+            key_file,
+            table: "monitor_samples".to_string(),
+        })?;
+        let store = SharedStore::default();
+        {
+            let mut store = store.write().await;
+            store.push(&cpu_sample(3600, 10.0));
+            store.push(&cpu_sample(3660, 20.0));
+            store.push(&cpu_sample(7200, 30.0));
+        }
+        assert!(load(&db, "coral", &store).await.is_err());
+        save(&db, "coral", &store).await;
+        let store = store.read().await;
+        assert_eq!(
+            store
+                .unsaved_minutes
+                .iter()
+                .map(|minute| minute.t)
+                .collect::<Vec<_>>(),
+            vec![3600, 3660]
+        );
+        assert_eq!(store.unsaved_hours.len(), 1);
+        Ok(())
+    }
+
     #[test]
     fn live_keeps_fifteen_minutes() {
         let mut store = Store::default();
