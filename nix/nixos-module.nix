@@ -62,6 +62,17 @@ in
       description = "Log verbosity, passed as repeated `-v`: 0 warnings, 1 info, 2 debug, 3 traces.";
     };
 
+    readPower = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Let the server read Intel RAPL energy counters, so the Resources page
+        shows CPU package and iGPU power. They are root-only by default: a udev
+        rule opens them to a `monitor-power` group the service joins.
+      '';
+    };
+
     firewallInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -84,6 +95,13 @@ in
         message = "services.monitor.settings.supabase needs both `url` and `key_file`.";
       }
     ];
+
+    users.groups = lib.mkIf cfg.readPower { monitor-power = { }; };
+
+    # Every RAPL zone's counter, as it appears (udev replays them at boot).
+    services.udev.extraRules = lib.mkIf cfg.readPower ''
+      ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", RUN+="${pkgs.coreutils}/bin/chgrp monitor-power /sys%p/energy_uj", RUN+="${pkgs.coreutils}/bin/chmod g+r /sys%p/energy_uj"
+    '';
 
     networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
       allowedTCPPorts = [ cfg.settings.server.port ];
@@ -110,7 +128,8 @@ in
         AmbientCapabilities = [ "CAP_NET_ADMIN" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
         # `headscale nodes list` talks to headscale's socket, open to its group.
-        SupplementaryGroups = lib.optional headscale.enable headscale.group;
+        SupplementaryGroups =
+          lib.optional headscale.enable headscale.group ++ lib.optional cfg.readPower "monitor-power";
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;

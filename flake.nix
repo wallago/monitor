@@ -90,8 +90,8 @@
           checks = {
             build = inputs.self.packages.${system}.monitor-debug;
             # The systemd unit the NixOS module writes, for a host that enables it
-            # with Headscale next to it and saves its history to Supabase. The
-            # unit loads the key as a credential and the config points there.
+            # with Headscale next to it, saves its history to Supabase and reads power.
+            # The unit loads the key as a credential and the config points there.
             nixos-module =
               let
                 unit =
@@ -106,6 +106,7 @@
                         services.monitor = {
                           enable = true;
                           firewallInterfaces = [ "wg0" ];
+                          readPower = true;
                           settings.supabase = {
                             url = "https://example.supabase.co";
                             key_file = "/run/secrets/monitor-supabase-key";
@@ -119,6 +120,7 @@
                 grep -q 'LoadCredential=supabase-key:/run/secrets/monitor-supabase-key' ${unit}/monitor.service
                 config=$(grep -o '/nix/store/[^ ]*-monitor.toml' ${unit}/monitor.service)
                 grep -q 'key_file = "/run/credentials/monitor.service/supabase-key"' "$config"
+                grep -q 'SupplementaryGroups=monitor-power' ${unit}/monitor.service
                 cp -r ${unit} $out
               '';
             # Without Supabase, the config file has no `[supabase]` table at
