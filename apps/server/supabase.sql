@@ -1,4 +1,4 @@
--- The table `[history.supabase]` saves checks to. Paste it into the Supabase
+-- The table the history is saved to with `[supabase]`. Paste it into the Supabase
 -- project's SQL editor once.
 
 -- One check of one device.

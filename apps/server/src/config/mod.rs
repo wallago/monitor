@@ -12,6 +12,8 @@ pub(crate) mod headscale;
 pub(crate) mod history;
 /// Server settings.
 pub(crate) mod server;
+/// Supabase project settings.
+pub(crate) mod supabase;
 /// Personal network (`WireGuard`) settings.
 pub(crate) mod wireguard;
 
@@ -28,6 +30,9 @@ pub(crate) struct Config {
     pub(crate) headscale: headscale::HeadscaleConfig,
     /// Background checks config.
     pub(crate) history: history::HistoryConfig,
+    /// Supabase project the history is saved to, so it survives a restart;
+    /// none keeps it in memory only.
+    pub(crate) supabase: Option<supabase::SupabaseConfig>,
 }
 
 impl Config {

@@ -6,7 +6,7 @@ use reqwest::{Client, RequestBuilder, header::HeaderValue};
 use serde::{Deserialize, Serialize};
 
 use super::{History, Sample};
-use crate::{config::history::SupabaseConfig, prelude::*};
+use crate::{config::supabase::SupabaseConfig, prelude::*};
 
 /// How many rows Supabase returns at most per request, by default.
 const PAGE: usize = 1000;

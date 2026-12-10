@@ -49,7 +49,7 @@ fn missing_supabase_key_exits_with_error() -> std::io::Result<()> {
     let config = dir.join("config.toml");
     std::fs::write(
         &config,
-        "[history.supabase]\nurl = \"https://ref.supabase.co\"\nkey_file = \"/nonexistent/key\"\n",
+        "[supabase]\nurl = \"https://ref.supabase.co\"\nkey_file = \"/nonexistent/key\"\n",
     )?;
     let out = run(&["--config", &config.to_string_lossy()])?;
     assert_eq!(out.status.code(), Some(1));

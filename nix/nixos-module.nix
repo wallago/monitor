@@ -10,7 +10,16 @@ self:
 let
   cfg = config.services.monitor;
   settingsFormat = pkgs.formats.toml { };
-  configFile = settingsFormat.generate "monitor.toml" cfg.settings;
+  # `settings.supabase.key_file`, such as a sops secret, readable by root only.
+  supabaseKeyFile = cfg.settings.supabase.key_file or null;
+  # Where the service finds it: systemd reads the file as root and hands it
+  # to the service, which runs as a dynamic user and couldn't read it itself.
+  supabaseCredential = "/run/credentials/monitor.service/supabase-key";
+  configFile = settingsFormat.generate "monitor.toml" (
+    lib.recursiveUpdate cfg.settings (
+      lib.optionalAttrs (supabaseKeyFile != null) { supabase.key_file = supabaseCredential; }
+    )
+  );
   headscale = config.services.headscale;
 in
 {
@@ -32,11 +41,17 @@ in
           server.port = 3000;
           wireguard.interface = "wg0";
           wireguard.peers.squid = "<public key>";
+          supabase = {
+            url = "https://<ref>.supabase.co";
+            key_file = config.sops.secrets.monitor-supabase-key.path;
+          };
         }
       '';
       description = ''
         Written to the server's `config.toml`; see `apps/server/config.example.toml`.
         Every key is optional: an omitted one keeps the built-in default.
+        `supabase.key_file` is handed to the service as a systemd credential,
+        so it can stay readable by root only.
       '';
     };
 
@@ -45,18 +60,6 @@ in
       default = 1;
       example = 2;
       description = "Log verbosity, passed as repeated `-v`: 0 warnings, 1 info, 2 debug, 3 traces.";
-    };
-
-    supabaseKeyFile = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      example = "/run/secrets/monitor-supabase-key";
-      description = ''
-        File holding the Supabase project's secret key, such as a sops secret.
-        With `settings.history.supabase.url`, the server saves its checks to
-        Supabase. The service reads it as a credential, so it stays readable by
-        root only.
-      '';
     };
 
     firewallInterfaces = lib.mkOption {
@@ -68,28 +71,17 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services.monitor.settings = lib.mkMerge [
-      {
-        server.port = lib.mkDefault 3000;
-        # Absolute paths: the service doesn't rely on its PATH to find them.
-        wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
-        headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
-      }
-      # Whole, so that without a key no empty `[history.supabase]` table is
-      # written: the server rejects one without `url`.
-      (lib.mkIf (cfg.supabaseKeyFile != null) {
-        history.supabase.key_file = "/run/credentials/monitor.service/supabase-key";
-      })
-    ];
+    services.monitor.settings = {
+      server.port = lib.mkDefault 3000;
+      # Absolute paths: the service doesn't rely on its PATH to find them.
+      wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
+      headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
+    };
 
     assertions = [
       {
-        assertion = cfg.supabaseKeyFile == null || cfg.settings.history.supabase ? url;
-        message = "services.monitor.supabaseKeyFile needs services.monitor.settings.history.supabase.url.";
-      }
-      {
-        assertion = !(cfg.settings ? supabase);
-        message = "services.monitor.settings.supabase: put it under settings.history.supabase (url), and the key in services.monitor.supabaseKeyFile.";
+        assertion = !(cfg.settings ? supabase) || (cfg.settings.supabase ? url && supabaseKeyFile != null);
+        message = "services.monitor.settings.supabase needs both `url` and `key_file`.";
       }
     ];
 
@@ -112,7 +104,7 @@ in
           ++ lib.optional (cfg.verbose > 0) "-${lib.strings.replicate cfg.verbose "v"}"
         );
         Restart = "on-failure";
-        LoadCredential = lib.optional (cfg.supabaseKeyFile != null) "supabase-key:${cfg.supabaseKeyFile}";
+        LoadCredential = lib.optional (supabaseKeyFile != null) "supabase-key:${toString supabaseKeyFile}";
         DynamicUser = true;
         # `wg show` reads the interface over netlink, which needs CAP_NET_ADMIN.
         AmbientCapabilities = [ "CAP_NET_ADMIN" ];

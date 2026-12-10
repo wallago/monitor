@@ -89,27 +89,39 @@
           checks = {
             build = inputs.self.packages.${system}.monitor-debug;
             # The systemd unit the NixOS module writes, for a host that enables it
-            # with Headscale next to it and saves its history to Supabase.
+            # with Headscale next to it and saves its history to Supabase. The
+            # unit loads the key as a credential and the config points there.
             nixos-module =
-              (inputs.nixpkgs.lib.nixosSystem {
-                inherit system;
-                modules = [
-                  inputs.self.nixosModules.default
-                  {
-                    boot.isContainer = true;
-                    system.stateVersion = "26.05";
-                    services.headscale.enable = true;
-                    services.monitor = {
-                      enable = true;
-                      firewallInterfaces = [ "wg0" ];
-                      settings.history.supabase.url = "https://example.supabase.co";
-                      supabaseKeyFile = "/run/secrets/monitor-supabase-key";
-                    };
-                  }
-                ];
-              }).config.systemd.units."monitor.service".unit;
-            # Without Supabase, the config file has no `[history]` table at all:
-            # an empty `[history.supabase]` stops the server.
+              let
+                unit =
+                  (inputs.nixpkgs.lib.nixosSystem {
+                    inherit system;
+                    modules = [
+                      inputs.self.nixosModules.default
+                      {
+                        boot.isContainer = true;
+                        system.stateVersion = "26.05";
+                        services.headscale.enable = true;
+                        services.monitor = {
+                          enable = true;
+                          firewallInterfaces = [ "wg0" ];
+                          settings.supabase = {
+                            url = "https://example.supabase.co";
+                            key_file = "/run/secrets/monitor-supabase-key";
+                          };
+                        };
+                      }
+                    ];
+                  }).config.systemd.units."monitor.service".unit;
+              in
+              pkgs.runCommand "monitor-unit-loads-the-supabase-key" { } ''
+                grep -q 'LoadCredential=supabase-key:/run/secrets/monitor-supabase-key' ${unit}/monitor.service
+                config=$(grep -o '/nix/store/[^ ]*-monitor.toml' ${unit}/monitor.service)
+                grep -q 'key_file = "/run/credentials/monitor.service/supabase-key"' "$config"
+                cp -r ${unit} $out
+              '';
+            # Without Supabase, the config file has no `[supabase]` table at
+            # all: an empty one stops the server.
             nixos-module-without-supabase =
               let
                 host = inputs.nixpkgs.lib.nixosSystem {
@@ -124,7 +136,7 @@
                   ];
                 };
               in
-              assert !(host.config.services.monitor.settings ? history);
+              assert !(host.config.services.monitor.settings ? supabase);
               host.config.systemd.units."monitor.service".unit;
           };
 

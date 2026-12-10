@@ -36,7 +36,6 @@ pub async fn run(args: &Args) -> Result<()> {
     tracing::debug!("Loaded {config:?}");
     // A bad Supabase setting stops the server here, before it starts.
     let store = config
-        .history
         .supabase
         .as_ref()
         .map(history::Store::new)
