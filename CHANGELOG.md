@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3 - 2026-12-14
+
+### 🚀 Features
+
+- Add a Resources page with CPU, GPU, memory and power  by @wallago in [#14](https://github.com/wallago/monitor/pull/14)
+- Manage the Supabase schema and test the server against it, like Praline  by @wallago in [#17](https://github.com/wallago/monitor/pull/17)
+- *(server)* Check devices in the background and keep their history  by @wallago in [#13](https://github.com/wallago/monitor/pull/13)
+
+
+**Full Changelog**: https://github.com/wallago/monitor/compare/v0.1.2...v0.1.3
+
 ## 0.1.2 - 2026-12-09
 
 ### 🚀 Features
