@@ -1446,6 +1446,7 @@ dependencies = [
  "pretty_assertions",
  "reqwest",
  "rstest",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
