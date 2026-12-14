@@ -45,3 +45,17 @@ interval_secs = 5
 mounts        = ["/"]
 # Empty: every interface but `lo`.
 interfaces = []
+
+# Other hosts whose agents may send their resources here, shown next to this
+# machine's: the SHA-256 of each one's token, by host name. Make a token with
+# `openssl rand -hex 32`, give it to the agent, and list
+# `printf %s "$token" | sha256sum` here.
+[resources.agents]
+squid = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+# Agent mode, on another host: send this machine's resources to the server
+# above and run nothing else. Leave it out on the server itself.
+# [agent]
+# url        = "http://10.100.0.1:5506"
+# token_file = "/run/credentials/monitor-agent.service/token"
+# push_secs  = 15

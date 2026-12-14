@@ -1445,6 +1445,7 @@ dependencies = [
  "dirs",
  "pretty_assertions",
  "reqwest",
+ "ring",
  "rstest",
  "rustix",
  "rustls",

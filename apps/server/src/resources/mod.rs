@@ -1,12 +1,13 @@
-//! This machine's resources: CPU, GPU, memory, power, temperatures, disks and network.
+//! Machines' resources: CPU, GPU, memory, power, temperatures, disks and network.
 //!
-//! [`start`] reads them every few seconds and turns counters into rates. It
-//! keeps the last 15 minutes of samples, a day of per-minute summaries and a
-//! year of per-hour ones in memory, saves the summaries to Supabase when the
-//! history has a project, and [`routes`] serves them.
+//! [`start`] reads this machine every few seconds and turns counters into
+//! rates; agents on other hosts send theirs to [`push::receive`]. For each
+//! host it keeps the last 15 minutes of samples, a day of per-minute
+//! summaries and a year of per-hour ones in memory, saves the summaries to
+//! Supabase when the history has a project, and [`routes`] serves them.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -15,13 +16,15 @@ use axum::{
     Json, Router,
     extract::{Query, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 use crate::{config::resources::ResourcesConfig, history, prelude::*};
 
+/// What agents send, and how the server takes it in.
+pub(crate) mod push;
 /// Readers for `/proc` and `/sys`.
 pub(crate) mod read;
 
@@ -220,7 +223,7 @@ const fn to_f64(value: u64) -> f64 {
 }
 
 /// One sample, as the live view shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Sample {
     /// When it was taken, in seconds since the Unix epoch.
     pub(crate) t: u64,
@@ -338,13 +341,20 @@ const fn hour_of(t: u64) -> u64 {
     t - t % 3600
 }
 
-/// What the sampler has gathered, shared with the routes.
+/// What one host has reported: this machine's sampler, or an agent's pushes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Store {
-    /// This machine's name.
+    /// The machine's name.
     host: String,
     /// Seconds between samples.
     interval_secs: u64,
+    /// Seconds between an agent's pushes; `None` for this machine.
+    push_secs: Option<u64>,
+    /// When the machine last reported, in seconds since the Unix epoch, by
+    /// this server's clock.
+    last_seen: Option<u64>,
+    /// Time of the newest sample taken in, so a sample sent twice counts once.
+    last_t: u64,
     /// Seconds since boot, at the last sample.
     uptime_secs: Option<f64>,
     /// Samples of the last [`LIVE_SECS`], oldest first.
@@ -363,12 +373,22 @@ pub(crate) struct Store {
     mounts: Vec<Mount>,
 }
 
-/// The store, shared between the sampler and the routes.
-pub(crate) type SharedStore = Arc<RwLock<Store>>;
-
 impl Store {
-    /// Adds a sample: to the live view, and to its minute.
+    /// An empty store for `host`.
+    fn named(host: &str) -> Self {
+        Self {
+            host: host.to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// Adds a sample: to the live view, and to its minute. One no newer
+    /// than the last is dropped.
     fn push(&mut self, sample: &Sample) {
+        if sample.t <= self.last_t {
+            return;
+        }
+        self.last_t = sample.t;
         self.live.push_back(*sample);
         let oldest = sample.t.saturating_sub(LIVE_SECS);
         while self.live.front().is_some_and(|first| first.t < oldest) {
@@ -450,10 +470,41 @@ impl Store {
             .filter(|bucket| bucket.t >= since)
             .collect()
     }
+
+    /// Whether the machine reported recently enough to count as up at `now`:
+    /// within three of its pushes, and half a minute to spare.
+    fn online(&self, now: u64) -> bool {
+        let push_secs = self.push_secs.unwrap_or(self.interval_secs).max(1);
+        self.last_seen
+            .is_some_and(|seen| now.saturating_sub(seen) <= 3 * push_secs + 30)
+    }
 }
 
+/// Every host's store: this machine's, then each agent's.
+#[derive(Debug, Default)]
+pub(crate) struct Hosts {
+    /// This machine's name.
+    own: String,
+    /// Each host's store, by name; this machine's included.
+    stores: BTreeMap<String, Store>,
+    /// SHA-256 of each agent's token, in lowercase hex, by host.
+    tokens: BTreeMap<String, String>,
+    /// Where summaries are saved, if anywhere.
+    db: Option<history::Store>,
+}
+
+impl Hosts {
+    /// The host's store, or this machine's when `host` is `None`.
+    fn get(&self, host: Option<&str>) -> Option<&Store> {
+        self.stores.get(host.unwrap_or(&self.own))
+    }
+}
+
+/// The stores, shared between the sampler, the agents' pushes and the routes.
+pub(crate) type SharedStore = Arc<RwLock<Hosts>>;
+
 /// Seconds since the Unix epoch.
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
@@ -469,8 +520,8 @@ struct Row {
     bucket: Bucket,
 }
 
-/// Loads `host`'s saved minutes and hours from `db` into `store`.
-async fn load(db: &history::Store, host: &str, store: &SharedStore) -> Result<()> {
+/// Loads `host`'s saved minutes and hours from `db` into its store.
+async fn load(db: &history::Store, host: &str, shared: &SharedStore) -> Result<()> {
     let now = unix_now();
     let query = |since: u64| {
         vec![
@@ -486,22 +537,40 @@ async fn load(db: &history::Store, host: &str, store: &SharedStore) -> Result<()
     let hours: Vec<Row> = db
         .select(HOURS_TABLE, &query(now.saturating_sub(HOURS_SECS)))
         .await?;
-    let mut store = store.write().await;
+    let mut hosts = shared.write().await;
+    let store = hosts
+        .stores
+        .entry(host.to_string())
+        .or_insert_with(|| Store::named(host));
     store.minutes = minutes.into_iter().map(|row| row.bucket).collect();
     store.hours = hours.into_iter().map(|row| row.bucket).collect();
+    if let Some(last) = store.minutes.back() {
+        // A sample of a saved minute, sent again, is not counted twice; and
+        // the host was last heard from then.
+        store.last_t = store.last_t.max(last.t + 59);
+        store.last_seen = store.last_seen.max(Some(last.t + 60));
+    }
     Ok(())
 }
 
-/// Saves the summaries `store` hasn't saved yet to `db`, keeping those it
-/// couldn't for the next try, and drops saved ones past their age.
-async fn save(db: &history::Store, host: &str, store: &SharedStore) {
-    let (minutes, hours) = {
-        let mut store = store.write().await;
+/// Saves the summaries `host` hasn't saved yet, keeping those it couldn't
+/// for the next try, and drops saved ones past their age.
+async fn save(host: &str, shared: &SharedStore) {
+    let (db, minutes, hours) = {
+        let mut hosts = shared.write().await;
+        let Some(db) = hosts.db.clone() else { return };
+        let Some(store) = hosts.stores.get_mut(host) else {
+            return;
+        };
         (
+            db,
             std::mem::take(&mut store.unsaved_minutes),
             std::mem::take(&mut store.unsaved_hours),
         )
     };
+    if minutes.is_empty() && hours.is_empty() {
+        return;
+    }
     let rows = |buckets: &[Bucket]| -> Vec<Row> {
         buckets
             .iter()
@@ -513,7 +582,10 @@ async fn save(db: &history::Store, host: &str, store: &SharedStore) {
     };
     let mut failed = (Vec::new(), Vec::new());
     if let Err(error) = db.upsert(MINUTES_TABLE, &rows(&minutes), "host,t").await {
-        tracing::warn!("Could not save {} resource minutes: {error}", minutes.len());
+        tracing::warn!(
+            "Could not save {} resource minutes of {host}: {error}",
+            minutes.len()
+        );
         failed.0 = minutes;
     }
     if !hours.is_empty() {
@@ -523,20 +595,29 @@ async fn save(db: &history::Store, host: &str, store: &SharedStore) {
                 let now = unix_now();
                 for (table, keep) in [(MINUTES_TABLE, MINUTES_SECS), (HOURS_TABLE, HOURS_SECS)] {
                     let before = now.saturating_sub(keep);
-                    if let Err(error) = db.delete(table, &[("t", format!("lt.{before}"))]).await {
+                    let query = [
+                        ("host", format!("eq.{host}")),
+                        ("t", format!("lt.{before}")),
+                    ];
+                    if let Err(error) = db.delete(table, &query).await {
                         tracing::warn!("Could not drop old rows of {table}: {error}");
                     }
                 }
             }
             Err(error) => {
-                tracing::warn!("Could not save {} resource hours: {error}", hours.len());
+                tracing::warn!(
+                    "Could not save {} resource hours of {host}: {error}",
+                    hours.len()
+                );
                 failed.1 = hours;
             }
         }
     }
     if !failed.0.is_empty() || !failed.1.is_empty() {
-        let mut guard = store.write().await;
-        let store = &mut *guard;
+        let mut hosts = shared.write().await;
+        let Some(store) = hosts.stores.get_mut(host) else {
+            return;
+        };
         for (kept, unsaved) in [
             (failed.0, &mut store.unsaved_minutes),
             (failed.1, &mut store.unsaved_hours),
@@ -549,9 +630,74 @@ async fn save(db: &history::Store, host: &str, store: &SharedStore) {
     }
 }
 
-/// Samples this machine every `interval_secs` into `store`, until the process
-/// stops. With a Supabase `db`, loads the saved summaries first and saves each
-/// new one to it.
+/// What one reading of the machine gives.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Snapshot {
+    /// Rates since the reading before; `None` on the first one.
+    pub(crate) sample: Option<Sample>,
+    /// Seconds since boot.
+    pub(crate) uptime_secs: Option<f64>,
+    /// Space on each configured mount.
+    pub(crate) mounts: Vec<Mount>,
+}
+
+/// Reads this machine on demand, keeping the last reading to turn counters into rates.
+#[derive(Debug)]
+pub(crate) struct Sampler {
+    /// Reads `/proc` and `/sys`.
+    reader: Reader,
+    /// Mount points whose space is read.
+    mounts: Vec<String>,
+    /// The last reading, and when it was taken.
+    previous: Option<(Instant, Reading)>,
+}
+
+impl Sampler {
+    /// A sampler of this machine as `config` describes.
+    pub(crate) fn new(config: &ResourcesConfig) -> Self {
+        Self {
+            reader: Reader::new("/", config.interfaces.clone()),
+            mounts: config.mounts.clone(),
+            previous: None,
+        }
+    }
+
+    /// This machine's name.
+    pub(crate) fn host(&self) -> String {
+        self.reader
+            .hostname()
+            .unwrap_or_else(|| "this machine".to_string())
+    }
+
+    /// Reads the machine once; `None` if the reading task failed.
+    pub(crate) async fn read(&mut self) -> Option<Snapshot> {
+        let (reader, mounts) = (self.reader.clone(), self.mounts.clone());
+        let read = tokio::task::spawn_blocking(move || (reader.read(), reader.mounts(&mounts)));
+        let (reading, mounts) = match read.await {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::warn!("Reading resources failed: {error}");
+                return None;
+            }
+        };
+        let now = Instant::now();
+        let sample = self.previous.as_ref().map(|(at, before)| Sample {
+            t: unix_now(),
+            metrics: Metrics::between(before, &reading, now.duration_since(*at).as_secs_f64()),
+        });
+        let uptime_secs = reading.uptime_secs;
+        self.previous = Some((now, reading));
+        Some(Snapshot {
+            sample,
+            uptime_secs,
+            mounts,
+        })
+    }
+}
+
+/// Samples this machine every `interval_secs` into `shared`, until the
+/// process stops, and takes in the agents `config` lists. With a Supabase
+/// `db`, loads every host's saved summaries first and saves each new one.
 ///
 /// # Errors
 ///
@@ -559,69 +705,83 @@ async fn save(db: &history::Store, host: &str, store: &SharedStore) {
 pub(crate) async fn start(
     config: &ResourcesConfig,
     db: Option<history::Store>,
-    store: SharedStore,
+    shared: SharedStore,
 ) -> Result<()> {
+    let mut sampler = Sampler::new(config);
+    let interval_secs = config.interval_secs.max(1);
+    let own = sampler.host();
+    {
+        let mut hosts = shared.write().await;
+        hosts.own.clone_from(&own);
+        hosts.db.clone_from(&db);
+        hosts.tokens = config
+            .agents
+            .iter()
+            .map(|(host, hash)| (host.clone(), hash.trim().to_ascii_lowercase()))
+            .collect();
+        let mut own_store = Store::named(&own);
+        own_store.interval_secs = interval_secs;
+        hosts.stores.insert(own.clone(), own_store);
+        for host in config.agents.keys() {
+            hosts
+                .stores
+                .entry(host.clone())
+                .or_insert_with(|| Store::named(host));
+        }
+    }
+    if let Some(db) = &db {
+        let mut names: Vec<&String> = config.agents.keys().collect();
+        if config.enable {
+            names.push(&own);
+        }
+        for host in names {
+            if let Err(error) = load(db, host, &shared).await {
+                tracing::warn!("Could not load the resource history of {host}: {error}");
+            }
+        }
+    }
     if !config.enable {
-        // Off: let the other components run on.
+        // This machine isn't sampled; agents' pushes still come in.
+        shared.write().await.stores.remove(&own);
         std::future::pending::<()>().await;
         return Ok(());
     }
-    let reader = Reader::new("/", config.interfaces.clone());
-    let interval_secs = config.interval_secs.max(1);
-    let host = reader
-        .hostname()
-        .unwrap_or_else(|| "this machine".to_string());
-    {
-        let mut store = store.write().await;
-        store.host.clone_from(&host);
-        store.interval_secs = interval_secs;
-    }
-    if let Some(db) = &db
-        && let Err(error) = load(db, &host, &store).await
-    {
-        tracing::warn!("Could not load the resource history: {error}");
-    }
     let mut ticks = tokio::time::interval(Duration::from_secs(interval_secs));
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut previous: Option<(Instant, Reading)> = None;
     loop {
         ticks.tick().await;
-        let (reader, mounts) = (reader.clone(), config.mounts.clone());
-        let read = tokio::task::spawn_blocking(move || (reader.read(), reader.mounts(&mounts)));
-        let (reading, mounts) = match read.await {
-            Ok(read) => read,
-            Err(error) => {
-                tracing::warn!("Reading resources failed: {error}");
-                continue;
-            }
+        let Some(snapshot) = sampler.read().await else {
+            continue;
         };
-        let now = Instant::now();
-        let sample = previous.as_ref().map(|(at, before)| Sample {
-            t: unix_now(),
-            metrics: Metrics::between(before, &reading, now.duration_since(*at).as_secs_f64()),
-        });
-        let mut written = store.write().await;
-        written.uptime_secs = reading.uptime_secs;
-        written.mounts = mounts;
-        if let Some(sample) = sample {
-            written.push(&sample);
-        }
-        let due = !written.unsaved_minutes.is_empty();
-        drop(written);
-        previous = Some((now, reading));
-        if let Some(db) = &db
-            && due
-        {
-            save(db, &host, &store).await;
+        let due = {
+            let mut hosts = shared.write().await;
+            let store = hosts
+                .stores
+                .entry(own.clone())
+                .or_insert_with(|| Store::named(&own));
+            store.uptime_secs = snapshot.uptime_secs;
+            store.mounts = snapshot.mounts;
+            store.last_seen = Some(unix_now());
+            if let Some(sample) = snapshot.sample {
+                store.push(&sample);
+            }
+            !store.unsaved_minutes.is_empty()
+        };
+        if due {
+            save(&own, &shared).await;
         }
     }
 }
 
-/// This machine right now and over the last 15 minutes, as served by `/api/resources`.
+/// A machine now and over the last 15 minutes, as served by `/api/resources`.
 #[derive(Debug, Serialize)]
 struct LiveState {
     /// Machine name.
     host: String,
+    /// Whether it reported recently.
+    online: bool,
+    /// When it last reported, in seconds since the Unix epoch.
+    last_seen: Option<u64>,
     /// Seconds since boot.
     uptime_secs: Option<f64>,
     /// Seconds between samples.
@@ -634,11 +794,53 @@ struct LiveState {
     mounts: Vec<Mount>,
 }
 
+impl LiveState {
+    /// What `store` holds, at `now`.
+    fn of(store: &Store, now: u64) -> Self {
+        Self {
+            host: store.host.clone(),
+            online: store.online(now),
+            last_seen: store.last_seen,
+            uptime_secs: store.uptime_secs,
+            interval_secs: store.interval_secs,
+            latest: store.live.back().copied(),
+            live: store.live.iter().copied().collect(),
+            mounts: store.mounts.clone(),
+        }
+    }
+}
+
+/// A machine in the list of `/api/resources/hosts`.
+#[derive(Debug, Serialize)]
+struct HostSummary {
+    /// Machine name.
+    host: String,
+    /// Whether it is the machine the server runs on.
+    own: bool,
+    /// Whether it reported recently.
+    online: bool,
+    /// When it last reported, in seconds since the Unix epoch.
+    last_seen: Option<u64>,
+    /// Seconds since boot, at its last report.
+    uptime_secs: Option<f64>,
+    /// Its newest sample.
+    latest: Option<Sample>,
+}
+
+/// Query naming a host; none means the server's own machine.
+#[derive(Debug, Deserialize)]
+struct HostQuery {
+    /// The machine.
+    host: Option<String>,
+}
+
 /// Query of `/api/resources/history`.
 #[derive(Debug, Deserialize)]
 struct HistoryQuery {
     /// `1h`, `24h`, `7d` or `30d`.
     range: String,
+    /// The machine; none means the server's own.
+    host: Option<String>,
 }
 
 /// Summaries over a range, as served by `/api/resources/history`.
@@ -650,26 +852,57 @@ struct History {
     buckets: Vec<Bucket>,
 }
 
-/// This machine now.
-async fn live(State(store): State<SharedStore>) -> Json<LiveState> {
-    let store = store.read().await;
-    Json(LiveState {
-        host: store.host.clone(),
-        uptime_secs: store.uptime_secs,
-        interval_secs: store.interval_secs,
-        latest: store.live.back().copied(),
-        live: store.live.iter().copied().collect(),
-        mounts: store.mounts.clone(),
-    })
+/// The answer for a host this server doesn't know.
+fn unknown_host(host: Option<&str>) -> (StatusCode, String) {
+    (
+        StatusCode::NOT_FOUND,
+        format!("unknown host `{}`", host.unwrap_or("this machine")),
+    )
 }
 
-/// This machine over a range.
+/// Every machine: this one first, then the agents by name.
+async fn hosts(State(shared): State<SharedStore>) -> Json<Vec<HostSummary>> {
+    let now = unix_now();
+    let hosts = shared.read().await;
+    let mut list: Vec<HostSummary> = hosts
+        .stores
+        .values()
+        .map(|store| HostSummary {
+            host: store.host.clone(),
+            own: store.host == hosts.own,
+            online: store.online(now),
+            last_seen: store.last_seen,
+            uptime_secs: store.uptime_secs,
+            latest: store.live.back().copied(),
+        })
+        .collect();
+    drop(hosts);
+    list.sort_by_key(|summary| !summary.own);
+    Json(list)
+}
+
+/// A machine now.
+async fn live(
+    State(shared): State<SharedStore>,
+    Query(query): Query<HostQuery>,
+) -> std::result::Result<Json<LiveState>, (StatusCode, String)> {
+    let hosts = shared.read().await;
+    let store = hosts
+        .get(query.host.as_deref())
+        .ok_or_else(|| unknown_host(query.host.as_deref()))?;
+    Ok(Json(LiveState::of(store, unix_now())))
+}
+
+/// A machine over a range.
 async fn history(
-    State(store): State<SharedStore>,
+    State(shared): State<SharedStore>,
     Query(query): Query<HistoryQuery>,
 ) -> std::result::Result<Json<History>, (StatusCode, String)> {
     let now = unix_now();
-    let store = store.read().await;
+    let hosts = shared.read().await;
+    let store = hosts
+        .get(query.host.as_deref())
+        .ok_or_else(|| unknown_host(query.host.as_deref()))?;
     let buckets = match query.range.as_str() {
         "1h" => store.minutes_since(now.saturating_sub(3600)),
         "24h" => store.minutes_since(now.saturating_sub(86_400)),
@@ -682,19 +915,21 @@ async fn history(
             ));
         }
     };
-    drop(store);
+    drop(hosts);
     Ok(Json(History {
         range: query.range,
         buckets,
     }))
 }
 
-/// Routes serving `store`.
-pub(crate) fn routes<S>(store: SharedStore) -> Router<S> {
+/// Routes serving `shared`, and taking in the agents' pushes.
+pub(crate) fn routes<S>(shared: SharedStore) -> Router<S> {
     Router::new()
         .route("/api/resources", get(live))
+        .route("/api/resources/hosts", get(hosts))
         .route("/api/resources/history", get(history))
-        .with_state(store)
+        .route("/api/resources/push", post(push::receive))
+        .with_state(shared)
 }
 
 #[cfg(test)]
@@ -866,16 +1101,20 @@ mod tests {
             key_file: Some(key_file),
             table: "monitor_samples".to_string(),
         })?;
-        let store = SharedStore::default();
+        let shared = with_db(Some(db.clone()));
         {
-            let mut store = store.write().await;
+            let mut hosts = shared.write().await;
+            let store = hosts.stores.entry("coral".to_string()).or_default();
             store.push(&cpu_sample(3600, 10.0));
             store.push(&cpu_sample(3660, 20.0));
             store.push(&cpu_sample(7200, 30.0));
         }
-        assert!(load(&db, "coral", &store).await.is_err());
-        save(&db, "coral", &store).await;
-        let store = store.read().await;
+        assert!(load(&db, "coral", &shared).await.is_err());
+        save("coral", &shared).await;
+        let hosts = shared.read().await;
+        let Some(store) = hosts.stores.get("coral") else {
+            return Err(Error::Config("coral's store is gone".into()));
+        };
         assert_eq!(
             store
                 .unsaved_minutes
@@ -908,37 +1147,47 @@ mod tests {
         let host = format!("live-test-{}", std::process::id());
         let now = unix_now();
         let hour = hour_of(now) - 3600;
-        let store = SharedStore::default();
+        let shared = with_db(Some(db.clone()));
         {
-            let mut store = store.write().await;
+            let mut hosts = shared.write().await;
+            let store = hosts.stores.entry(host.clone()).or_default();
             store.push(&cpu_sample(hour, 10.0));
             store.push(&cpu_sample(hour + 60, 30.0));
             store.push(&cpu_sample(hour + 3600, 50.0));
         }
-        save(&db, &host, &store).await;
-        assert!(
-            store.read().await.unsaved_minutes.is_empty(),
-            "minutes not saved"
-        );
-        assert!(
-            store.read().await.unsaved_hours.is_empty(),
-            "hours not saved"
-        );
+        save(&host, &shared).await;
+        let saved = shared
+            .read()
+            .await
+            .stores
+            .get(&host)
+            .cloned()
+            .unwrap_or_default();
+        assert!(saved.unsaved_minutes.is_empty(), "minutes not saved");
+        assert!(saved.unsaved_hours.is_empty(), "hours not saved");
         // Saving the same rows again is a no-op, not a conflict.
-        let again = SharedStore::default();
+        let again = with_db(Some(db.clone()));
         {
-            let mut again = again.write().await;
-            again.unsaved_minutes = store.read().await.minutes.iter().copied().collect();
+            let mut hosts = again.write().await;
+            let store = hosts.stores.entry(host.clone()).or_default();
+            store.unsaved_minutes = saved.minutes.iter().copied().collect();
         }
-        save(&db, &host, &again).await;
+        save(&host, &again).await;
         assert!(
-            again.read().await.unsaved_minutes.is_empty(),
+            again
+                .read()
+                .await
+                .stores
+                .get(&host)
+                .is_some_and(|store| store.unsaved_minutes.is_empty()),
             "a retry failed"
         );
 
         let loaded = SharedStore::default();
         load(&db, &host, &loaded).await?;
-        let loaded = loaded.read().await;
+        let hosts = loaded.read().await;
+        let loaded = hosts.stores.get(&host).cloned().unwrap_or_default();
+        drop(hosts);
         assert_eq!(
             loaded
                 .minutes
@@ -954,6 +1203,11 @@ mod tests {
                 .map(|hour| (hour.t, hour.max.cpu_pct))
                 .collect::<Vec<_>>(),
             vec![(hour, Some(30.0))]
+        );
+        assert_eq!(
+            loaded.last_t,
+            hour + 60 + 59,
+            "a resent sample would count twice"
         );
         for table in [MINUTES_TABLE, HOURS_TABLE] {
             db.delete(table, &[("host", format!("eq.{host}"))]).await?;
@@ -973,17 +1227,34 @@ mod tests {
         );
     }
 
-    /// The status and body of `uri` from routes over an empty store.
+    /// Stores saving to `db`, with coral as this machine, nothing sampled yet.
+    fn with_db(db: Option<history::Store>) -> SharedStore {
+        let mut hosts = Hosts {
+            own: "coral".to_string(),
+            db,
+            ..Hosts::default()
+        };
+        hosts
+            .stores
+            .insert("coral".to_string(), Store::named("coral"));
+        Arc::new(RwLock::new(hosts))
+    }
+
+    /// The status and body of `uri` from routes over coral and squid, with
+    /// nothing sampled yet.
     async fn get_body(uri: &str) -> Option<(StatusCode, String)> {
         use tower::ServiceExt;
 
         let request = axum::http::Request::get(uri)
             .body(axum::body::Body::empty())
             .ok()?;
-        let response = routes::<()>(SharedStore::default())
-            .oneshot(request)
+        let shared = with_db(None);
+        shared
+            .write()
             .await
-            .ok()?;
+            .stores
+            .insert("squid".to_string(), Store::named("squid"));
+        let response = routes::<()>(shared).oneshot(request).await.ok()?;
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
@@ -1002,6 +1273,45 @@ mod tests {
             response.is_some_and(|(_, body)| body.contains(r#""latest":null"#)),
             "no empty latest sample"
         );
+    }
+
+    #[tokio::test]
+    async fn serves_another_host_and_refuses_an_unknown_one() {
+        let response = get_body("/api/resources?host=squid").await;
+        assert!(
+            response.is_some_and(|(status, body)| status == StatusCode::OK
+                && body.contains(r#""host":"squid""#)
+                && body.contains(r#""online":false"#)),
+            "squid not served"
+        );
+        let response = get_body("/api/resources/history?range=1h&host=worm").await;
+        assert_eq!(
+            response.map(|(status, _)| status),
+            Some(StatusCode::NOT_FOUND)
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_this_machine_first() {
+        let response = get_body("/api/resources/hosts").await;
+        assert!(
+            response.is_some_and(|(status, body)| status == StatusCode::OK
+                && body.starts_with(r#"[{"host":"coral","own":true"#)
+                && body.contains(r#""host":"squid","own":false,"online":false"#)),
+            "hosts not listed"
+        );
+    }
+
+    #[test]
+    fn a_host_is_online_within_three_pushes() {
+        let store = Store {
+            push_secs: Some(15),
+            last_seen: Some(1000),
+            ..Store::default()
+        };
+        assert!(store.online(1075));
+        assert!(!store.online(1076));
+        assert!(!Store::default().online(1000), "never seen");
     }
 
     #[tokio::test]

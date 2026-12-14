@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { niceTop, ResourceChart } from "./ResourceChart";
+import { gaps, niceTop, ResourceChart } from "./ResourceChart";
 
 const percent = (value: number) => `${value}%`;
 
@@ -69,4 +69,40 @@ test("names days on the axis over a week", () => {
   );
   const last = new Date(week * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
   expect(screen.getByRole("img").getAttribute("aria-label")).toContain(`to ${last}`);
+});
+
+test("finds the spans with no point, edges included", () => {
+  expect(gaps([100, 160, 220, 600, 660], 90, 0, 700)).toEqual([
+    [0, 100],
+    [220, 600],
+  ]);
+  expect(gaps([], 90, 0, 700)).toEqual([[0, 700]]);
+  expect(gaps([0, 60, 120], 90, 0, 150)).toEqual([]);
+});
+
+test("shades the time the machine was off", () => {
+  render(
+    <ResourceChart
+      title="CPU and GPU"
+      top={100}
+      format={percent}
+      gap={90}
+      span={[0, 1050]}
+      series={[
+        {
+          label: "CPU",
+          color: "green",
+          points: [
+            { t: 0, v: 10 },
+            { t: 60, v: 20 },
+            { t: 900, v: 30 },
+            { t: 960, v: 40 },
+            { t: 1020, v: 40 },
+          ],
+        },
+      ]}
+    />,
+  );
+  // One span off, between 60 and 900 seconds in; the edges have points.
+  expect(screen.getAllByText(/^Offline from /).length).toBe(1);
 });
