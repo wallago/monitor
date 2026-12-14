@@ -6,7 +6,7 @@ use reqwest::{Client, RequestBuilder, header::HeaderValue};
 use serde::{Deserialize, Serialize};
 
 use super::{History, Sample};
-use crate::{config::history::SupabaseConfig, prelude::*};
+use crate::{config::supabase::SupabaseConfig, prelude::*};
 
 /// How many rows Supabase returns at most per request, by default.
 const PAGE: usize = 1000;
@@ -19,6 +19,9 @@ pub(crate) struct Store {
     endpoint: String,
     /// The project's secret key, sent as `apikey`.
     key: HeaderValue,
+    /// `Bearer <key>` for a legacy `service_role` key, a JWT: the gateway
+    /// only turns a new `sb_secret_` key into a role by itself.
+    bearer: Option<HeaderValue>,
 }
 
 impl fmt::Debug for Store {
@@ -44,21 +47,26 @@ struct Row {
 }
 
 impl Store {
-    /// Reads the key named in `config`.
+    /// Reads the key `config` names.
     ///
     /// # Errors
     ///
-    /// Returns an error if the key file can't be read or holds no valid key.
+    /// Returns an error if there is no key, or it isn't a valid header value.
     pub(crate) fn new(config: &SupabaseConfig) -> Result<Self> {
-        let raw = std::fs::read_to_string(&config.key_file)
-            .map_err(|error| Error::Config(format!("{}: {error}", config.key_file.display())))?;
-        let mut key = HeaderValue::from_str(raw.trim()).map_err(|_| {
-            Error::Config(format!(
-                "{}: not a valid API key",
-                config.key_file.display()
-            ))
-        })?;
-        key.set_sensitive(true);
+        let secret = config.secret_key()?;
+        let header = |value: &str| {
+            let mut header = HeaderValue::from_str(value).map_err(|_| {
+                Error::Config("the Supabase secret key is not a valid API key".into())
+            })?;
+            header.set_sensitive(true);
+            Ok::<_, Error>(header)
+        };
+        let key = header(&secret)?;
+        let bearer = if secret.starts_with("sb_") {
+            None
+        } else {
+            Some(header(&format!("Bearer {secret}"))?)
+        };
         let endpoint = format!(
             "{}/rest/v1/{}",
             config.url.trim_end_matches('/'),
@@ -75,15 +83,21 @@ impl Store {
             client: Client::builder().build()?,
             endpoint,
             key,
+            bearer,
         })
     }
 
     /// A request to the table, with the key.
     fn request(&self, method: reqwest::Method, query: &[(&str, String)]) -> RequestBuilder {
-        self.client
+        let request = self
+            .client
             .request(method, &self.endpoint)
             .header("apikey", self.key.clone())
-            .query(query)
+            .query(query);
+        match &self.bearer {
+            Some(bearer) => request.header("authorization", bearer.clone()),
+            None => request,
+        }
     }
 
     /// Every sample taken after `since`.
@@ -184,7 +198,7 @@ mod tests {
     fn config(key_file: PathBuf) -> SupabaseConfig {
         SupabaseConfig {
             url: "https://ref.supabase.co/".to_string(),
-            key_file,
+            key_file: Some(key_file),
             table: "monitor_samples".to_string(),
         }
     }
@@ -233,6 +247,54 @@ mod tests {
         config.url = "http://127.0.0.1:9".to_string();
         let store = Store::new(&config)?;
         assert!(store.load(0).await.is_err());
+        Ok(())
+    }
+
+    /// The local stack's secret key, as `supabase status` prints it: older
+    /// CLIs only print the legacy `SERVICE_ROLE_KEY`, which works the same.
+    fn local_secret_key() -> Result<String> {
+        let out = std::process::Command::new("supabase")
+            .args(["status", "--output", "env"])
+            .output()?;
+        let env = String::from_utf8_lossy(&out.stdout);
+        let find = |name: &str| {
+            env.lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+                .map(|key| key.trim_matches('"').to_string())
+        };
+        find("SECRET_KEY")
+            .or_else(|| find("SERVICE_ROLE_KEY"))
+            .ok_or_else(|| Error::Config("`supabase status` has no secret key".to_string()))
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the local stack: `just server::test-live` runs it"]
+    async fn the_queries_match_the_schema() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "{}-{}-live",
+            env!("CARGO_PKG_NAME"),
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("key");
+        std::fs::write(&path, local_secret_key()?)?;
+        let mut config = config(path);
+        config.url = "http://127.0.0.1:54321".to_string();
+        let store = Store::new(&config)?;
+        // Far in the past, so the seed's rows and the pruning leave each other be.
+        let device = format!("personal:live-test-{}", std::process::id());
+        let sample = Sample {
+            t: 1000,
+            up: true,
+            age: Some(3),
+        };
+        store.insert(&[(device.clone(), sample)]).await?;
+        // Saving it again is a no-op, not a conflict.
+        store.insert(&[(device.clone(), sample)]).await?;
+        let history = store.load(999).await?;
+        assert_eq!(history.get(&device), Some(&vec![sample]));
+        store.prune(1000).await?;
+        assert!(!store.load(999).await?.contains_key(&device));
         Ok(())
     }
 }

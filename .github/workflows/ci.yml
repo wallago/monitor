@@ -26,6 +26,7 @@ jobs:
       matrix:
         recipe:
           - nix-lint
+          - db-test
           - udeps
           - deny
           - audit
