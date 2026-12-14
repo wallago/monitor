@@ -26,6 +26,13 @@ interface ResourceChartProps {
   top?: number | undefined;
   /** A line under the title, such as totals over the range. */
   note?: string | undefined;
+  /**
+   * Seconds between two points past which the machine counts as off: the
+   * line breaks there, and the span is shaded as offline.
+   */
+  gap?: number | undefined;
+  /** Start and end of the axis, in seconds since the Unix epoch; else it fits the data. */
+  span?: [number, number] | undefined;
 }
 
 /** The drawing's size, in its own units; it scales to the card's width. */
@@ -50,6 +57,39 @@ function day(t: number): string {
 /** Over more than a day and a half, axis labels name days rather than times. */
 const DAYS_FROM = 36 * 3600;
 
+/**
+ * Spans from `from` to `to` with no time in `times` for longer than `gap`:
+ * when the machine was off or out of reach. Edges count too.
+ */
+export function gaps(times: number[], gap: number, from: number, to: number): [number, number][] {
+  const sorted = [...new Set(times)].sort((a, b) => a - b);
+  const found: [number, number][] = [];
+  let previous = from;
+  for (const t of [...sorted, to]) {
+    if (t - previous > gap) {
+      found.push([previous, t]);
+    }
+    previous = Math.max(previous, t);
+  }
+  return found;
+}
+
+/** `points` cut where two follow each other more than `gap` seconds apart. */
+function split(points: Point[], gap: number): Point[][] {
+  const parts: Point[][] = [];
+  let previous: number | null = null;
+  for (const point of points) {
+    const last = parts[parts.length - 1];
+    if (last === undefined || previous === null || point.t - previous > gap) {
+      parts.push([point]);
+    } else {
+      last.push(point);
+    }
+    previous = point.t;
+  }
+  return parts;
+}
+
 /** The smallest of 1, 2, 2.5 or 5 times a power of ten at or above `value`. */
 export function niceTop(value: number): number {
   if (value <= 0) {
@@ -64,7 +104,15 @@ export function niceTop(value: number): number {
  * Values over time, one line per series, as a card. Where a point sums up a
  * minute, a light band rises from its mean to its peak.
  */
-export function ResourceChart({ title, series, format, top, note }: ResourceChartProps) {
+export function ResourceChart({
+  title,
+  series,
+  format,
+  top,
+  note,
+  gap = Number.POSITIVE_INFINITY,
+  span,
+}: ResourceChartProps) {
   const [hover, setHover] = useState<number | null>(null);
   const times = series.flatMap((line) => line.points.map((point) => point.t));
   const values = series.flatMap((line) =>
@@ -93,46 +141,53 @@ export function ResourceChart({ title, series, format, top, note }: ResourceChar
     );
   }
 
-  const first = Math.min(...times);
-  const end = Math.max(...times);
-  const start = first === end ? end - 60 : first;
+  const first = span?.[0] ?? Math.min(...times);
+  const end = span?.[1] ?? Math.max(...times);
+  const start = first >= end ? end - 60 : first;
   const axisTop = top ?? niceTop(Math.max(...known));
   const x = (t: number) => LEFT + ((t - start) / (end - start)) * (W - LEFT - RIGHT);
   const y = (value: number) =>
     TOP + (1 - Math.min(Math.max(value, 0), axisTop) / axisTop) * (H - TOP - BOTTOM);
 
-  /** One path per run of known values. */
+  /** One path per run of known values, broken where the machine was off. */
   const runs = (points: Point[], pick: (point: Point) => number | null | undefined) => {
     let d = "";
-    let drawing = false;
-    for (const point of points) {
-      const value = pick(point);
-      if (value === null || value === undefined) {
-        drawing = false;
-        continue;
+    for (const part of split(points, gap)) {
+      let drawing = false;
+      for (const point of part) {
+        const value = pick(point);
+        if (value === null || value === undefined) {
+          drawing = false;
+          continue;
+        }
+        d += `${drawing ? "L" : "M"}${x(point.t).toFixed(1)},${y(value).toFixed(1)}`;
+        drawing = true;
       }
-      d += `${drawing ? "L" : "M"}${x(point.t).toFixed(1)},${y(value).toFixed(1)}`;
-      drawing = true;
     }
     return d;
   };
 
-  /** The band from each point's mean up to its peak. */
-  const band = (points: Point[]) => {
-    const known = points.filter(
-      (point): point is Point & { v: number; peak: number } =>
-        point.v !== null && point.peak !== null && point.peak !== undefined,
-    );
-    if (known.length < 2) {
-      return "";
-    }
-    const up = known.map((point) => `${x(point.t).toFixed(1)},${y(point.peak).toFixed(1)}`);
-    const down = known
-      .slice()
-      .reverse()
-      .map((point) => `${x(point.t).toFixed(1)},${y(point.v).toFixed(1)}`);
-    return `M${up.join("L")}L${down.join("L")}Z`;
-  };
+  /** The band from each point's mean up to its peak, broken where the machine was off. */
+  const band = (points: Point[]) =>
+    split(points, gap)
+      .map((part) => {
+        const known = part.filter(
+          (point): point is Point & { v: number; peak: number } =>
+            point.v !== null && point.peak !== null && point.peak !== undefined,
+        );
+        if (known.length < 2) {
+          return "";
+        }
+        const up = known.map((point) => `${x(point.t).toFixed(1)},${y(point.peak).toFixed(1)}`);
+        const down = known
+          .slice()
+          .reverse()
+          .map((point) => `${x(point.t).toFixed(1)},${y(point.v).toFixed(1)}`);
+        return `M${up.join("L")}L${down.join("L")}Z`;
+      })
+      .join("");
+
+  const offline = gaps(times, gap, start, end);
 
   const move = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -194,6 +249,18 @@ export function ResourceChart({ title, series, format, top, note }: ResourceChar
             >
               {label(t)}
             </text>
+          ))}
+          {offline.map(([from, to]) => (
+            <rect
+              key={from}
+              className="offline"
+              x={x(from)}
+              y={TOP}
+              width={Math.max(1, x(to) - x(from))}
+              height={H - TOP - BOTTOM}
+            >
+              <title>{`Offline from ${label(from)} to ${label(to)}`}</title>
+            </rect>
           ))}
           {series.map((line) => (
             <g key={line.label}>

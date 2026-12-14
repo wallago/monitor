@@ -52,12 +52,27 @@ export interface Mount {
 /** What `/api/resources` answers. */
 export interface LiveState {
   host: string;
+  /** Whether the machine reported recently. */
+  online: boolean;
+  /** When it last reported, in seconds since the Unix epoch. */
+  last_seen: number | null;
   uptime_secs: number | null;
   interval_secs: number;
   latest: Sample | null;
   /** The last 15 minutes, oldest first. */
   live: Sample[];
   mounts: Mount[];
+}
+
+/** A machine in what `/api/resources/hosts` answers. */
+export interface HostSummary {
+  host: string;
+  /** Whether it is the machine the server runs on; it comes first. */
+  own: boolean;
+  online: boolean;
+  last_seen: number | null;
+  uptime_secs: number | null;
+  latest: Sample | null;
 }
 
 /** What `/api/resources/history` answers. */
@@ -87,18 +102,35 @@ async function getJson<T>(path: string, server: string, signal?: AbortSignal): P
   return (await response.json()) as T;
 }
 
-/** This machine now and over the last 15 minutes. */
-export function fetchLive(signal?: AbortSignal, server = ""): Promise<LiveState> {
-  return getJson("api/resources", server, signal);
+/** `&host=<host>`, or nothing for the server's own machine. */
+function hostParam(host: string | null): string {
+  return host === null ? "" : `host=${encodeURIComponent(host)}`;
 }
 
-/** Summaries over `range`: per minute up to a day, per hour past that. */
+/** Every machine the server knows: its own first, then the agents'. */
+export function fetchHosts(signal?: AbortSignal, server = ""): Promise<HostSummary[]> {
+  return getJson("api/resources/hosts", server, signal);
+}
+
+/** `host` (null: the server's own machine) now and over the last 15 minutes. */
+export function fetchLive(
+  signal?: AbortSignal,
+  server = "",
+  host: string | null = null,
+): Promise<LiveState> {
+  const query = hostParam(host);
+  return getJson(`api/resources${query ? `?${query}` : ""}`, server, signal);
+}
+
+/** Summaries of `host` over `range`: per minute up to a day, per hour past that. */
 export function fetchHistory(
   range: Exclude<Range, "live">,
   signal?: AbortSignal,
   server = "",
+  host: string | null = null,
 ): Promise<ResourceHistory> {
-  return getJson(`api/resources/history?range=${range}`, server, signal);
+  const query = hostParam(host);
+  return getJson(`api/resources/history?range=${range}${query ? `&${query}` : ""}`, server, signal);
 }
 
 /** "512 B", "3.2 kB", "6.5 GB": decimal units, as disks and links are sold. */

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 /// System resources (CPU, GPU, memory, power, temperatures, disks, network) config.
@@ -12,6 +14,9 @@ pub(crate) struct ResourcesConfig {
     pub(crate) mounts: Vec<String>,
     /// Network interfaces counted in the traffic; empty means every one but `lo`.
     pub(crate) interfaces: Vec<String>,
+    /// Agents on other hosts allowed to send theirs: SHA-256 of each one's
+    /// token, in hex, by host name.
+    pub(crate) agents: BTreeMap<String, String>,
 }
 
 impl Default for ResourcesConfig {
@@ -21,6 +26,7 @@ impl Default for ResourcesConfig {
             interval_secs: 5,
             mounts: vec!["/".to_string()],
             interfaces: Vec::new(),
+            agents: BTreeMap::new(),
         }
     }
 }
@@ -38,6 +44,7 @@ mod tests {
         assert_eq!(config.interval_secs, 5);
         assert_eq!(config.mounts, vec!["/".to_string()]);
         assert_eq!(config.interfaces, Vec::<String>::new());
+        assert!(config.agents.is_empty());
         Ok(())
     }
 
@@ -48,6 +55,9 @@ mod tests {
             interval_secs = 10
             mounts = ["/", "/nix"]
             interfaces = ["eno1", "wg0"]
+
+            [agents]
+            squid = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             "#,
         )?;
         assert_eq!(config.interval_secs, 10);
@@ -56,6 +66,7 @@ mod tests {
             config.interfaces,
             vec!["eno1".to_string(), "wg0".to_string()]
         );
+        assert_eq!(config.agents.keys().collect::<Vec<_>>(), vec!["squid"]);
         Ok(())
     }
 }

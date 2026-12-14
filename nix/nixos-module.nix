@@ -21,6 +21,36 @@ let
     )
   );
   headscale = config.services.headscale;
+  inherit (cfg) agent;
+  # Where the agent service finds its token, handed over like the Supabase key.
+  agentCredential = "/run/credentials/monitor-agent.service/token";
+  agentConfigFile = settingsFormat.generate "monitor-agent.toml" (
+    lib.recursiveUpdate agent.settings {
+      agent = {
+        inherit (agent) url;
+        token_file = agentCredential;
+      };
+    }
+  );
+  # Options every service of the module runs with.
+  hardening = {
+    Restart = "on-failure";
+    DynamicUser = true;
+    NoNewPrivileges = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectControlGroups = true;
+    RestrictNamespaces = true;
+    LockPersonality = true;
+    RestrictRealtime = true;
+    SystemCallArchitectures = "native";
+  };
+  # `-v` repeated `verbose` times.
+  verbosity = lib.optional (cfg.verbose > 0) "-${lib.strings.replicate cfg.verbose "v"}";
 in
 {
   options.services.monitor = {
@@ -67,9 +97,9 @@ in
       default = false;
       example = true;
       description = ''
-        Let the server read Intel RAPL energy counters, so the Resources page
-        shows CPU package and iGPU power. They are root-only by default: a udev
-        rule opens them to a `monitor-power` group the service joins.
+        Let the server, or the agent, read Intel RAPL energy counters, so the
+        Resources page shows CPU package and iGPU power. They are root-only by
+        default: a udev rule opens them to a `monitor-power` group the service joins.
       '';
     };
 
@@ -79,70 +109,123 @@ in
       example = [ "wg0" ];
       description = "Interfaces the server's port is opened on, such as the personal network's.";
     };
-  };
 
-  config = lib.mkIf cfg.enable {
-    services.monitor.settings = {
-      server.port = lib.mkDefault 3000;
-      # Absolute paths: the service doesn't rely on its PATH to find them.
-      wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
-      headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
-    };
+    agent = {
+      enable = lib.mkEnableOption ''
+        the monitor agent: sends this machine's resources to a monitor server
+        elsewhere, which shows them next to its own. The server lists the
+        host, with the SHA-256 of its token, in `settings.resources.agents`
+      '';
 
-    assertions = [
-      {
-        assertion = !(cfg.settings ? supabase) || (cfg.settings.supabase ? url && supabaseKeyFile != null);
-        message = "services.monitor.settings.supabase needs both `url` and `key_file`.";
-      }
-    ];
+      url = lib.mkOption {
+        type = lib.types.str;
+        example = "http://10.100.0.1:5506";
+        description = "The monitor server's address, over the personal network or its public URL.";
+      };
 
-    users.groups = lib.mkIf cfg.readPower { monitor-power = { }; };
+      tokenFile = lib.mkOption {
+        type = lib.types.str;
+        example = lib.literalExpression "config.sops.secrets.monitor-agent-token.path";
+        description = ''
+          File holding this host's token, such as a sops secret readable by
+          root only: systemd hands it to the agent as a credential. The
+          server's `settings.resources.agents.<host>` holds its SHA-256
+          (`printf %s "$token" | sha256sum`).
+        '';
+      };
 
-    # Every RAPL zone's counter, as it appears (udev replays them at boot).
-    services.udev.extraRules = lib.mkIf cfg.readPower ''
-      ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", RUN+="${pkgs.coreutils}/bin/chgrp monitor-power /sys%p/energy_uj", RUN+="${pkgs.coreutils}/bin/chmod g+r /sys%p/energy_uj"
-    '';
-
-    networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
-      allowedTCPPorts = [ cfg.settings.server.port ];
-    });
-
-    systemd.services.monitor = {
-      description = "monitor server";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ] ++ lib.optional headscale.enable "headscale.service";
-      wants = [ "network-online.target" ];
-      serviceConfig = {
-        ExecStart = lib.escapeShellArgs (
-          [
-            (lib.getExe cfg.package)
-            "--config"
-            configFile
-          ]
-          ++ lib.optional (cfg.verbose > 0) "-${lib.strings.replicate cfg.verbose "v"}"
-        );
-        Restart = "on-failure";
-        LoadCredential = lib.optional (supabaseKeyFile != null) "supabase-key:${toString supabaseKeyFile}";
-        DynamicUser = true;
-        # `wg show` reads the interface over netlink, which needs CAP_NET_ADMIN.
-        AmbientCapabilities = [ "CAP_NET_ADMIN" ];
-        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-        # `headscale nodes list` talks to headscale's socket, open to its group.
-        SupplementaryGroups =
-          lib.optional headscale.enable headscale.group ++ lib.optional cfg.readPower "monitor-power";
-        NoNewPrivileges = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        LockPersonality = true;
-        RestrictRealtime = true;
-        SystemCallArchitectures = "native";
+      settings = lib.mkOption {
+        inherit (settingsFormat) type;
+        default = { };
+        example = lib.literalExpression ''
+          {
+            resources.mounts = [ "/" "/nix" ];
+            agent.push_secs = 30;
+          }
+        '';
+        description = ''
+          Written to the agent's `config.toml`, next to `agent.url` and its
+          token; see `apps/server/config.example.toml`.
+        '';
       };
     };
   };
+
+  config = lib.mkMerge [
+    (lib.mkIf cfg.readPower {
+      users.groups.monitor-power = { };
+
+      # Every RAPL zone's counter, as it appears (udev replays them at boot).
+      services.udev.extraRules = ''
+        ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", RUN+="${pkgs.coreutils}/bin/chgrp monitor-power /sys%p/energy_uj", RUN+="${pkgs.coreutils}/bin/chmod g+r /sys%p/energy_uj"
+      '';
+    })
+
+    (lib.mkIf agent.enable {
+      systemd.services.monitor-agent = {
+        description = "monitor agent";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        serviceConfig = hardening // {
+          ExecStart = lib.escapeShellArgs (
+            [
+              (lib.getExe cfg.package)
+              "--config"
+              agentConfigFile
+            ]
+            ++ verbosity
+          );
+          LoadCredential = [ "token:${agent.tokenFile}" ];
+          SupplementaryGroups = lib.optional cfg.readPower "monitor-power";
+          # A server that can't be reached is retried by the agent itself.
+          RestartSec = 10;
+        };
+      };
+    })
+
+    (lib.mkIf cfg.enable {
+      services.monitor.settings = {
+        server.port = lib.mkDefault 3000;
+        # Absolute paths: the service doesn't rely on its PATH to find them.
+        wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
+        headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
+      };
+
+      assertions = [
+        {
+          assertion = !(cfg.settings ? supabase) || (cfg.settings.supabase ? url && supabaseKeyFile != null);
+          message = "services.monitor.settings.supabase needs both `url` and `key_file`.";
+        }
+      ];
+
+      networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
+        allowedTCPPorts = [ cfg.settings.server.port ];
+      });
+
+      systemd.services.monitor = {
+        description = "monitor server";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" ] ++ lib.optional headscale.enable "headscale.service";
+        wants = [ "network-online.target" ];
+        serviceConfig = hardening // {
+          ExecStart = lib.escapeShellArgs (
+            [
+              (lib.getExe cfg.package)
+              "--config"
+              configFile
+            ]
+            ++ verbosity
+          );
+          LoadCredential = lib.optional (supabaseKeyFile != null) "supabase-key:${toString supabaseKeyFile}";
+          # `wg show` reads the interface over netlink, which needs CAP_NET_ADMIN.
+          AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+          CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+          # `headscale nodes list` talks to headscale's socket, open to its group.
+          SupplementaryGroups =
+            lib.optional headscale.enable headscale.group ++ lib.optional cfg.readPower "monitor-power";
+        };
+      };
+    })
+  ];
 }

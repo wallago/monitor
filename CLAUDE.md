@@ -27,6 +27,13 @@ after the repo-wide checks.
 - `src/error.rs`: the crate's one `Error` enum; add a variant per new failure
   source, with `#[from]` where it wraps a library error.
 - `tests/cli.rs`: runs the built binary the way a user would.
+- `src/resources/`: samples this machine's CPU, GPU, memory, power and more,
+  and takes in other hosts' through `POST /api/resources/push`, each agent
+  checked against the SHA-256 of its token (`[resources.agents]`); every host
+  keeps its own history, served with `?host=`, and `/api/resources/hosts`
+  lists them. `src/agent.rs` is agent mode (`[agent]`, the NixOS module's
+  `services.monitor.agent`): the same sampler, pushed to the server instead of
+  served, with a day of samples kept while the server is out of reach.
 - `src/server/`: axum server and its `/health` probe; routes are added in `routes()`.
 - `supabase/`: the database. `config.toml` sets up the local stack,
   `migrations/` builds the schema, `seed.sql` fills the local database, and

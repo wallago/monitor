@@ -6,6 +6,8 @@ use serde::Deserialize;
 
 use crate::prelude::*;
 
+/// Agent mode settings.
+pub(crate) mod agent;
 /// External network (Headscale) settings.
 pub(crate) mod headscale;
 /// Background checks and uptime history settings.
@@ -37,6 +39,9 @@ pub(crate) struct Config {
     pub(crate) supabase: Option<supabase::SupabaseConfig>,
     /// System resources config.
     pub(crate) resources: resources::ResourcesConfig,
+    /// Agent mode: send this machine's resources to a server elsewhere, and
+    /// run nothing else.
+    pub(crate) agent: Option<agent::AgentConfig>,
 }
 
 impl Config {

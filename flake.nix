@@ -123,6 +123,40 @@
                 grep -q 'SupplementaryGroups=monitor-power' ${unit}/monitor.service
                 cp -r ${unit} $out
               '';
+            # An agent's unit: its own service, the token handed over as a
+            # credential, and the config naming the server and that credential.
+            nixos-module-agent =
+              let
+                unit =
+                  (inputs.nixpkgs.lib.nixosSystem {
+                    inherit system;
+                    modules = [
+                      inputs.self.nixosModules.default
+                      {
+                        boot.isContainer = true;
+                        system.stateVersion = "26.05";
+                        services.monitor = {
+                          readPower = true;
+                          agent = {
+                            enable = true;
+                            url = "http://10.100.0.1:5506";
+                            tokenFile = "/run/secrets/monitor-agent-token";
+                            settings.resources.mounts = [ "/nix" ];
+                          };
+                        };
+                      }
+                    ];
+                  }).config.systemd.units."monitor-agent.service".unit;
+              in
+              pkgs.runCommand "monitor-agent-unit-loads-its-token" { } ''
+                grep -q 'LoadCredential=token:/run/secrets/monitor-agent-token' ${unit}/monitor-agent.service
+                grep -q 'SupplementaryGroups=monitor-power' ${unit}/monitor-agent.service
+                config=$(grep -o '/nix/store/[^ ]*-monitor-agent.toml' ${unit}/monitor-agent.service)
+                grep -q 'token_file = "/run/credentials/monitor-agent.service/token"' "$config"
+                grep -q 'url = "http://10.100.0.1:5506"' "$config"
+                grep -q '"/nix"' "$config"
+                cp -r ${unit} $out
+              '';
             # Without Supabase, the config file has no `[supabase]` table at
             # all: an empty one stops the server.
             nixos-module-without-supabase =

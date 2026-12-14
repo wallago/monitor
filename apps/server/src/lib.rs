@@ -1,5 +1,7 @@
 //! Self-hosted service to monitor home network, devices and homelab from anywhere.
 
+/// Agent mode: sends this machine's resources to a server elsewhere.
+pub(crate) mod agent;
 /// Main application.
 pub mod app;
 /// Command-line arguments parser.
@@ -36,6 +38,19 @@ pub async fn run(args: &Args) -> Result<()> {
     better_panic::install();
     let config = Config::load(args.config.as_deref())?;
     tracing::debug!("Loaded {config:?}");
+    if let Some(agent) = &config.agent {
+        // An agent runs nothing but its sampler and its pushes.
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                tracing::info!("Interrupted: {:?}", result);
+            },
+            result = agent::start(&config.resources, agent) => {
+                tracing::info!("Agent stopped: {:?}", result);
+                result?;
+            },
+        }
+        return Ok(());
+    }
     // A bad Supabase setting stops the server here, before it starts.
     let store = config
         .supabase

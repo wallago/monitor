@@ -601,17 +601,19 @@ input {
 }
 
 /* Resources */
-.resources .list .host {
-  padding: 10px;
-  border: 1px solid var(--accent-bis);
-  border-radius: 10px;
-  background: var(--panel);
+.resources .list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-@media (max-width: 859px) {
-  .resources .list {
-    display: none;
-  }
+.offline-note {
+  color: var(--error);
+}
+
+.chart .offline {
+  fill: var(--muted);
+  opacity: 0.12;
 }
 
 .tag {
@@ -626,7 +628,8 @@ input {
   margin: 0;
 }
 
-.bars > div {
+.bars > div,
+.bars > .row {
   display: grid;
   grid-template-columns: 64px 1fr;
   align-items: center;
@@ -635,12 +638,14 @@ input {
   font-size: 13px;
 }
 
-.bars dt {
+.bars dt,
+.bars .key {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-.bars dd {
+.bars dd,
+.bars .value {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -678,6 +683,63 @@ input {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px 16px;
+}
+
+/* A machine in the list: up or down, name, uptime, a bar per main value. */
+.resources .list button.host {
+  display: block;
+  width: 100%;
+  margin: 2px 0 6px;
+  padding: 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+
+.resources .list button.host:hover {
+  background: var(--panel);
+}
+
+.resources .list button.host.selected {
+  border-color: var(--accent-bis);
+  background: var(--panel);
+}
+
+.resources .list button.host .line {
+  margin-bottom: 0;
+}
+
+.resources .list button.host .bars {
+  display: block;
+  margin-top: 6px;
+}
+
+/* On a phone the machines wrap into a row of chips above the machine. */
+@media (max-width: 859px) {
+  /* A lone machine needs no picker. */
+  .monitor.resources.picked .list:not(.single) {
+    display: block;
+  }
+
+  .resources .list h2,
+  .resources .list button.host .bars {
+    display: none;
+  }
+
+  .resources .list ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .resources .list button.host {
+    width: auto;
+    margin: 0;
+    padding: 4px 12px;
+    border-color: var(--accent-bis);
+    border-radius: 999px;
+  }
 }
 
 .range {
@@ -758,7 +820,8 @@ input {
   color: var(--muted);
 }
 
-.disks .bars > div {
+.disks .bars > div,
+.bars > .row {
   grid-template-columns: 80px 1fr;
   font-size: 14px;
 }
