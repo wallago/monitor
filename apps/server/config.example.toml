@@ -24,9 +24,14 @@ command = "headscale"
 interval_secs = 60
 keep_secs     = 86400
 
-# Optional: save the history to a Supabase table (see `supabase.sql`), so it
-# survives a restart. Without it the history lives in memory.
+# Optional: save the history to a Supabase table (`supabase/migrations/`
+# creates it), so it survives a restart. Without it the history lives in memory.
 [supabase]
-url      = "https://fijxkmpacdpupekvrvbh.supabase.co"
+# Project URL: the local stack (`just db-start`), or
+# "https://<project ref>.supabase.co".
+url = "http://127.0.0.1:54321"
+# File holding the project's secret key (Project settings > API keys), e.g. a
+# sops-nix secret. Without it, the key is read from $SUPABASE_SECRET_KEY.
+# Never commit the key.
 key_file = "/run/credentials/monitor.service/supabase-key"
 table    = "monitor_samples"

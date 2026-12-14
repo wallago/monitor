@@ -50,6 +50,7 @@
             just
             statix
             deadnix
+            supabase-cli
             rust
             taplo
             cargo-machete

@@ -28,9 +28,16 @@ after the repo-wide checks.
   source, with `#[from]` where it wraps a library error.
 - `tests/cli.rs`: runs the built binary the way a user would.
 - `src/server/`: axum server and its `/health` probe; routes are added in `routes()`.
+- `supabase/`: the database. `config.toml` sets up the local stack,
+  `migrations/` builds the schema, `seed.sql` fills the local database, and
+  `tests/database/` holds pgTAP tests of the schema and its policies.
 - `src/history/`: checks every device on a timer and keeps their past states,
-  served at `/api/history`; with `[supabase]` it saves them to
-  Supabase over its REST API (`supabase.sql` creates the table).
+  served at `/api/history`; with `[supabase]` it saves them to Supabase over
+  its REST API with the secret key (`[supabase] key_file` or
+  `$SUPABASE_SECRET_KEY`), which bypasses row level security: it stays on the
+  server, and the web app reads the history from the server, never from
+  Supabase. Its `#[ignore]`d test needs the local stack, and the
+  `server::test-live` recipe runs it.
 - `index.html`: the page shell Vite serves and builds; the app mounts on `#root`.
 - `src/main.tsx`: mounts `App`. Keep it thin.
 - `src/App.tsx`: the page. A new section is a component in `src/components/`,
@@ -79,6 +86,12 @@ recipe.
 
 ## Constraints
 
+- The local Supabase stack runs in Docker: start it (`supabase start`) before
+  anything that reads the database.
+- Change the schema with a new migration (`supabase migration new NAME`), never
+  by editing one that is already applied. A new table gets row level security,
+  its policies, and explicit grants: the API sees nothing that isn't granted.
+- `supabase db push` changes the hosted database: it is the user's to run.
 - Clippy runs with `-D warnings` and `Cargo.toml` warns on `unwrap_used`,
   `expect_used`, `panic`, `todo`, `print_stdout` and
   `missing_docs_in_private_items`: no `.unwrap()`, no `.expect()`, no bare

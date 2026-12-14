@@ -1,4 +1,5 @@
 import 'just/nix.just'
+import 'just/supabase.just'
 import 'just/udeps.just'
 import 'just/deny.just'
 import 'just/audit.just'
@@ -20,6 +21,7 @@ default:
 [group('ci')]
 ci:
     @just nix-lint
+    @just db-test
     @just udeps
     @just deny
     @just audit
