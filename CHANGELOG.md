@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4 - 2026-12-14
+
+### 🚀 Features
+
+- Show resources for every host that runs the monitor agent  by @wallago in [#19](https://github.com/wallago/monitor/pull/19)
+
+
+**Full Changelog**: https://github.com/wallago/monitor/compare/v0.1.3...v0.1.4
+
 ## 0.1.3 - 2026-12-14
 
 ### 🚀 Features
