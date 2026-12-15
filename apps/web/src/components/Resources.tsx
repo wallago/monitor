@@ -4,11 +4,9 @@ import {
   type Bucket,
   energyWh,
   fetchHistory,
-  fetchHosts,
   fetchLive,
   formatBytes,
   formatUptime,
-  type HostSummary,
   type Level,
   type LiveState,
   level,
@@ -29,8 +27,12 @@ const HISTORY_MS = 60_000;
 interface ResourcesProps {
   /** The server's address, or "" for the page's own origin. */
   server?: string;
+  /** The machine shown, as its agent names it; null is the server's own. */
+  host?: string | null;
   /** Whether the page is on screen; it only polls while it is. */
   active?: boolean;
+  /** Puts the machine's name above its values, where nothing else names it. */
+  titled?: boolean;
 }
 
 /** What each range button says. */
@@ -61,14 +63,16 @@ const celsius = (value: number) => `${Math.round(value)} °C`;
 const rate = (value: number) => `${formatBytes(value)}/s`;
 
 /**
- * Each machine's CPU, GPU, memory, power, temperatures, disks and network,
- * live and over time: the server's own, and every host whose agent reports to it.
+ * One machine's CPU, GPU, memory, power, temperatures, disks and network,
+ * live and over time: the server's own, or a host whose agent reports to it.
  */
-export function Resources({ server = "", active = true }: ResourcesProps) {
+export function Resources({
+  server = "",
+  host = null,
+  active = true,
+  titled = false,
+}: ResourcesProps) {
   const [live, setLive] = useState<LiveState | null>(null);
-  const [hosts, setHosts] = useState<HostSummary[]>([]);
-  /** The machine shown; null is the server's own. */
-  const [host, setHost] = useState<string | null>(null);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [range, setRange] = useState<Range>("live");
   const [error, setError] = useState<string | null>(null);
@@ -90,10 +94,6 @@ export function Resources({ server = "", active = true }: ResourcesProps) {
           setError(null);
         })
         .catch(fail);
-      // A server from before agents has no list: it shows its own machine alone.
-      fetchHosts(controller.signal, server)
-        .then(setHosts)
-        .catch(() => setHosts([]));
     };
     const loadHistory = () => {
       if (range !== "live") {
@@ -144,26 +144,6 @@ export function Resources({ server = "", active = true }: ResourcesProps) {
   // without samples in the live view.
   const gap = range === "live" ? Math.max(60, 3 * live.interval_secs) : 1.5 * step;
   const chart = { gap, span };
-  const shown = host ?? hosts.find((summary) => summary.own)?.host ?? live.host;
-  const machines: HostSummary[] =
-    hosts.length > 0
-      ? hosts
-      : [
-          {
-            host: live.host,
-            own: true,
-            online: live.online,
-            last_seen: live.last_seen,
-            uptime_secs: live.uptime_secs,
-            latest: live.latest,
-          },
-        ];
-  const pick = (name: string) => {
-    if (name !== shown) {
-      setBuckets([]);
-      setHost(machines.find((summary) => summary.host === name)?.own ? null : name);
-    }
-  };
   const known = power.flatMap((point) => (point.v === null ? [] : [point.v]));
   const peak = Math.max(0, ...power.map((point) => point.peak ?? point.v ?? 0));
   const powerNote =
@@ -175,181 +155,96 @@ export function Resources({ server = "", active = true }: ResourcesProps) {
       : undefined;
 
   return (
-    <div className="monitor picked resources">
-      <aside className={machines.length > 1 ? "list" : "list single"} aria-label="Machines">
-        <h2>
-          <span className="dot up" aria-hidden="true" />
-          <span className="grow">Machines</span>
-          {machines.length > 1 && (
-            <span className="count">
-              {machines.filter((summary) => summary.online).length} of {machines.length} online
-            </span>
-          )}
-        </h2>
-        <ul>
-          {machines.map((summary) => (
-            <li key={summary.host}>
-              <HostCard
-                summary={summary}
-                now={now}
-                selected={summary.host === shown}
-                onSelect={() => pick(summary.host)}
-              />
-            </li>
-          ))}
-        </ul>
-      </aside>
-      <section className="pane" aria-label="Machine">
-        <div className="resource-title">
-          <div className="grow">
-            <h2 className="detail-title">{live.host}</h2>
-            <p className="address">
-              {live.online ? (
-                live.uptime_secs === null ? (
-                  "Uptime unknown"
-                ) : (
-                  `up ${formatUptime(live.uptime_secs)}`
-                )
+    <div className="resources">
+      <div className="resource-title">
+        <div className="grow">
+          {titled && <h2 className="detail-title">{live.host}</h2>}
+          <p className="address">
+            {live.online ? (
+              live.uptime_secs === null ? (
+                "Uptime unknown"
               ) : (
-                <span className="offline-note">
-                  {live.last_seen === null
-                    ? "Offline, never reported"
-                    : `Offline, last seen ${ago(live.last_seen, now)}`}
-                </span>
-              )}
-            </p>
-          </div>
-          <fieldset className="range">
-            <legend className="sr-only">Time range</legend>
-            {RANGES.map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={range === option}
-                onClick={() => setRange(option)}
-              >
-                {RANGE_LABELS[option]}
-              </button>
-            ))}
-          </fieldset>
-        </div>
-        {error && (
-          <p role="status" className="status error">
-            Server unreachable, showing the last state: {error}
-          </p>
-        )}
-        <Tiles latest={latest} />
-        <div className="charts">
-          <ResourceChart
-            title="CPU and GPU"
-            {...chart}
-            top={100}
-            format={percent}
-            series={[
-              line("CPU", "var(--accent)", "cpu_pct"),
-              line("GPU", "var(--info)", "gpu_pct"),
-            ]}
-          />
-          <ResourceChart
-            title="Memory"
-            {...chart}
-            top={latest?.mem_total ?? undefined}
-            format={formatBytes}
-            series={[
-              line("used", "var(--accent)", "mem_used"),
-              line("swap", "var(--muted)", "swap_used"),
-            ]}
-          />
-          <ResourceChart
-            title="Power"
-            {...chart}
-            format={watts}
-            note={powerNote}
-            series={[
-              line("CPU package", "var(--accent)", "package_w"),
-              line("iGPU", "var(--info)", "gpu_w"),
-            ]}
-          />
-          <ResourceChart
-            title="Temperature"
-            {...chart}
-            top={100}
-            format={celsius}
-            series={[
-              line("CPU", "var(--warn)", "cpu_temp_c"),
-              line("NVMe", "var(--info)", "nvme_temp_c"),
-            ]}
-          />
-          <ResourceChart
-            title="Network"
-            {...chart}
-            format={rate}
-            series={[
-              line("in", "var(--accent)", "net_rx_bps"),
-              line("out", "var(--info)", "net_tx_bps"),
-            ]}
-          />
-          <Disks live={live} />
-        </div>
-      </section>
-    </div>
-  );
-}
-
-/** Props of {@link HostCard}. */
-interface HostCardProps {
-  summary: HostSummary;
-  /** Seconds since the Unix epoch. */
-  now: number;
-  selected: boolean;
-  onSelect: () => void;
-}
-
-/** A machine in the list: whether it is up, its name, uptime, and a bar per main value. */
-function HostCard({ summary, now, selected, onSelect }: HostCardProps) {
-  const { host, online, latest } = summary;
-  const uptime = online ? summary.uptime_secs : null;
-  const memory =
-    latest?.mem_used != null && latest.mem_total
-      ? (100 * latest.mem_used) / latest.mem_total
-      : null;
-  const bars: [string, number | null, string][] = [
-    ["CPU", latest?.cpu_pct ?? null, percent(latest?.cpu_pct ?? 0)],
-    ["RAM", memory, percent(memory ?? 0)],
-    ["GPU", latest?.gpu_pct ?? null, percent(latest?.gpu_pct ?? 0)],
-  ];
-  return (
-    <button
-      type="button"
-      className={selected ? "host selected" : "host"}
-      aria-pressed={selected}
-      onClick={onSelect}
-    >
-      <span className="line">
-        <span className={online ? "dot up" : "dot down"} aria-hidden="true" />
-        <span className="name">{host}</span>
-        <span className="sr-only">{online ? "online" : "offline"}</span>
-        {uptime !== null && <span className="tag">up {formatUptime(uptime)}</span>}
-        {!online && <span className="tag">{ago(summary.last_seen, now)}</span>}
-      </span>
-      {online && (
-        <span className="bars">
-          {bars
-            .filter(([, value]) => value !== null)
-            .map(([label, value, text]) => (
-              <span key={label} className="row">
-                <span className="key">{label}</span>
-                <span className="value">
-                  <span className="bar">
-                    <i style={{ width: `${Math.min(100, value ?? 0)}%` }} />
-                  </span>
-                  {text}
-                </span>
+                `up ${formatUptime(live.uptime_secs)}`
+              )
+            ) : (
+              <span className="offline-note">
+                {live.last_seen === null
+                  ? "Offline, never reported"
+                  : `Offline, last seen ${ago(live.last_seen, now)}`}
               </span>
-            ))}
-        </span>
+            )}
+          </p>
+        </div>
+        <fieldset className="range">
+          <legend className="sr-only">Time range</legend>
+          {RANGES.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={range === option}
+              onClick={() => setRange(option)}
+            >
+              {RANGE_LABELS[option]}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      {error && (
+        <p role="status" className="status error">
+          Server unreachable, showing the last state: {error}
+        </p>
       )}
-    </button>
+      <Tiles latest={latest} />
+      <div className="charts">
+        <ResourceChart
+          title="CPU and GPU"
+          {...chart}
+          top={100}
+          format={percent}
+          series={[line("CPU", "var(--accent)", "cpu_pct"), line("GPU", "var(--info)", "gpu_pct")]}
+        />
+        <ResourceChart
+          title="Memory"
+          {...chart}
+          top={latest?.mem_total ?? undefined}
+          format={formatBytes}
+          series={[
+            line("used", "var(--accent)", "mem_used"),
+            line("swap", "var(--muted)", "swap_used"),
+          ]}
+        />
+        <ResourceChart
+          title="Power"
+          {...chart}
+          format={watts}
+          note={powerNote}
+          series={[
+            line("CPU package", "var(--accent)", "package_w"),
+            line("iGPU", "var(--info)", "gpu_w"),
+          ]}
+        />
+        <ResourceChart
+          title="Temperature"
+          {...chart}
+          top={100}
+          format={celsius}
+          series={[
+            line("CPU", "var(--warn)", "cpu_temp_c"),
+            line("NVMe", "var(--info)", "nvme_temp_c"),
+          ]}
+        />
+        <ResourceChart
+          title="Network"
+          {...chart}
+          format={rate}
+          series={[
+            line("in", "var(--accent)", "net_rx_bps"),
+            line("out", "var(--info)", "net_tx_bps"),
+          ]}
+        />
+        <Disks live={live} />
+      </div>
+    </div>
   );
 }
 

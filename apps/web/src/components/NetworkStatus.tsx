@@ -10,8 +10,11 @@ import {
   saveHistory,
 } from "../history";
 import { fetchNetworkState, type NetworkState } from "../network";
+import { fetchHosts, type HostSummary } from "../resources";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceList, type NetworkGroup } from "./DeviceList";
+import { NetworkSidebar } from "./NetworkSidebar";
+import { Resources } from "./Resources";
 
 /** How often the state is refreshed, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -19,8 +22,43 @@ const REFRESH_MS = 10_000;
 /** How often the server's history is fetched again, in milliseconds. */
 const HISTORY_MS = 5 * 60_000;
 
+/** How often the machines whose resources are recorded are fetched again, in milliseconds. */
+const HOSTS_MS = 60_000;
+
 /** How many round trips the average ping is taken over. */
 const PINGS = 30;
+
+/** What `selected` holds when the server itself is picked. */
+const SERVER = "server";
+
+/** Where the picked network is saved on the device. */
+const NETWORK_KEY = "monitor.network";
+
+/** Where whether the sidebar is folded is saved on the device. */
+const SIDEBAR_KEY = "monitor.sidebar";
+
+/** Whether the screen is too narrow for the list and the device side by side. */
+function narrow(): boolean {
+  return globalThis.matchMedia?.("(max-width: 859px)").matches ?? false;
+}
+
+/** `localStorage`'s value for `key`, or null where it can't be read. */
+function stored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Saves `value` under `key`, where `localStorage` can be written. */
+function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private mode or full: the choice lasts until the page is closed.
+  }
+}
 
 /** Props of {@link NetworkStatus}. */
 interface NetworkStatusProps {
@@ -28,13 +66,20 @@ interface NetworkStatusProps {
   server?: string;
 }
 
-/** The networks' devices as a list, and the one picked in a detail pane beside it. */
+/**
+ * The networks in a sidebar, the picked one's devices as a list, and the
+ * device picked in a pane beside it.
+ */
 export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const [state, setState] = useState<NetworkState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<History>(() => loadHistory());
   const [pings, setPings] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [hosts, setHosts] = useState<HostSummary[]>([]);
+  const [network, setNetwork] = useState(() => stored(NETWORK_KEY) ?? "personal");
+  // A phone starts folded: unfolded, the sidebar covers the list.
+  const [open, setOpen] = useState(() => !narrow() && stored(SIDEBAR_KEY) !== "folded");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -96,6 +141,31 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
     };
   }, [server]);
 
+  // Which machines have their resources recorded, to tag their devices.
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () => {
+      // A server from before agents has no list: no device is tagged.
+      fetchHosts(controller.signal, server)
+        .then((next) => {
+          if (!controller.signal.aborted) {
+            setHosts(next);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setHosts([]);
+          }
+        });
+    };
+    load();
+    const timer = setInterval(load, HOSTS_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [server]);
+
   if (state === null) {
     return error ? (
       <p role="status" className="status error">
@@ -109,36 +179,88 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   }
 
   const now = Date.now() / 1000;
-  const groups = toGroups(state, history);
+  const groups = toGroups(state, history, hosts);
+  const group = groups.find((entry) => entry.id === network) ?? groups[0];
   const picked = groups
-    .flatMap((group) => group.devices.map((device) => ({ device, network: group.title })))
+    .flatMap((entry) => entry.devices.map((device) => ({ device, network: entry.title })))
     .find(({ device }) => device.id === selected);
   const ping = pings[pings.length - 1];
   const average = pings.reduce((sum, value) => sum + value, 0) / Math.max(1, pings.length);
+  const serverPicked = selected === SERVER;
+
+  const pickNetwork = (id: string) => {
+    setNetwork(id);
+    store(NETWORK_KEY, id);
+    if (narrow()) {
+      setOpen(false);
+    }
+  };
+  const toggle = () => {
+    setOpen(!open);
+    store(SIDEBAR_KEY, open ? "folded" : "open");
+  };
 
   return (
-    <div className={picked ? "monitor picked" : "monitor"}>
+    <div className={picked || serverPicked ? "monitor picked" : "monitor"}>
+      <NetworkSidebar
+        networks={groups.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          short: entry.short,
+          rail: entry.rail,
+          up: entry.up,
+          online: entry.devices.filter((device) => device.online).length,
+          total: entry.devices.length,
+        }))}
+        selected={group?.id ?? network}
+        onSelect={pickNetwork}
+        open={open}
+        onToggle={toggle}
+      />
+      {open && (
+        <button
+          type="button"
+          className="scrim"
+          aria-hidden="true"
+          tabIndex={-1}
+          onClick={() => setOpen(false)}
+        />
+      )}
       <aside className="list">
-        <div className="card server-ping">
+        <button
+          type="button"
+          className={serverPicked ? "card server-ping selected" : "card server-ping"}
+          aria-pressed={serverPicked}
+          onClick={() => setSelected(SERVER)}
+        >
           <span className="label">Server ping</span>
           <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
           <span className="muted">avg {Math.round(average)} ms</span>
-        </div>
+        </button>
         {error && (
           <p role="status" className="status error">
             Server unreachable, showing the last state: {error}
           </p>
         )}
-        <DeviceList groups={groups} selected={selected} onSelect={setSelected} />
+        {group && <DeviceList group={group} selected={selected} onSelect={setSelected} />}
       </aside>
       <section className="pane" aria-label="Device">
         {picked ? (
           <DeviceDetail
+            key={picked.device.id}
             device={picked.device}
             network={picked.network}
             now={now}
+            server={server}
             onBack={() => setSelected(null)}
           />
+        ) : serverPicked ? (
+          <article className="detail" aria-label="Server">
+            <button type="button" className="back" onClick={() => setSelected(null)}>
+              ‹ Devices
+            </button>
+            <Resources server={server} titled />
+          </article>
         ) : (
           <p className="empty">Pick a device to see its history.</p>
         )}
@@ -163,11 +285,36 @@ function observe(state: NetworkState): Observed[] {
   ];
 }
 
-/** The two networks of `state`, each device with its history. */
-function toGroups(state: NetworkState, history: History): NetworkGroup[] {
+/** A network of the sidebar, and its devices. */
+interface Network extends NetworkGroup {
+  id: string;
+  name: string;
+  short: string;
+  rail: string;
+}
+
+/**
+ * The machine `name`'s resources are recorded under, as `?host=` takes it
+ * (null: the server's own), or undefined if none is: a device and its
+ * machine go by the same name, whatever its case.
+ */
+function recordedAs(name: string, hosts: HostSummary[]): string | null | undefined {
+  const host = hosts.find((summary) => summary.host.toLowerCase() === name.toLowerCase());
+  if (host === undefined) {
+    return undefined;
+  }
+  return host.own ? null : host.host;
+}
+
+/** The two networks of `state`, each device with its history and where its resources are. */
+function toGroups(state: NetworkState, history: History, hosts: HostSummary[]): Network[] {
   const { personal, external } = state;
   return [
     {
+      id: "personal",
+      name: "Personal network",
+      short: personal.interface,
+      rail: personal.interface,
       title: `Personal network (${personal.interface})`,
       up: personal.up,
       error: personal.error,
@@ -180,10 +327,15 @@ function toGroups(state: NetworkState, history: History): NetworkGroup[] {
           online: peer.connected,
           lastSeen: peer.last_handshake,
           samples: history[id] ?? [],
+          resources: recordedAs(peer.name, hosts),
         };
       }),
     },
     {
+      id: "external",
+      name: "External network",
+      short: "Headscale",
+      rail: "HS",
       title: "External network (Headscale)",
       up: external.up,
       error: external.error,
@@ -196,6 +348,7 @@ function toGroups(state: NetworkState, history: History): NetworkGroup[] {
           online: node.online,
           lastSeen: node.last_seen,
           samples: history[id] ?? [],
+          resources: recordedAs(node.name, hosts),
         };
       }),
     },

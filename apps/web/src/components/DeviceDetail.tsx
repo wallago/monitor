@@ -3,6 +3,8 @@ import { ago } from "../network";
 import { AgeChart, formatAge } from "./AgeChart";
 import type { DeviceView } from "./DeviceList";
 import { Heartbeat } from "./Heartbeat";
+import { Pages } from "./Pages";
+import { Resources } from "./Resources";
 
 /** Props of {@link DeviceDetail}. */
 interface DeviceDetailProps {
@@ -10,6 +12,8 @@ interface DeviceDetailProps {
   /** The network it is on. */
   network: string;
   now: number;
+  /** The server's address, or "" for the page's own origin. */
+  server?: string;
   /** Goes back to the list, on screens too narrow to show both. */
   onBack: () => void;
 }
@@ -17,11 +21,13 @@ interface DeviceDetailProps {
 /** How many beats the detail pane shows. */
 const BEATS = 60;
 
-/** One device: its state now, its last checks, its uptime and how recently it was seen. */
-export function DeviceDetail({ device, network, now, onBack }: DeviceDetailProps) {
-  const { samples } = device;
-  const shown = samples.slice(-BEATS);
-  const oldest = shown[0];
+/**
+ * One device: its state now, its last checks, its uptime and how recently it
+ * was seen; a swipe away, its resources, when the server records them.
+ */
+export function DeviceDetail({ device, network, now, server = "", onBack }: DeviceDetailProps) {
+  const { resources } = device;
+  const status = <Status device={device} now={now} />;
   return (
     <article className="detail" aria-label={device.name}>
       <button type="button" className="back" onClick={onBack}>
@@ -31,7 +37,38 @@ export function DeviceDetail({ device, network, now, onBack }: DeviceDetailProps
       <p className="address">
         {network} · {device.detail || "no address"}
       </p>
+      {resources === undefined ? (
+        status
+      ) : (
+        <Pages
+          label="Views"
+          pages={[
+            { id: "status", label: "Status", render: () => status },
+            {
+              id: "resources",
+              label: "Resources",
+              render: (active) => <Resources server={server} host={resources} active={active} />,
+            },
+          ]}
+        />
+      )}
+    </article>
+  );
+}
 
+/** Props of {@link Status}. */
+interface StatusProps {
+  device: DeviceView;
+  now: number;
+}
+
+/** The device's last checks, its state, uptime and how recently it was seen. */
+function Status({ device, now }: StatusProps) {
+  const { samples } = device;
+  const shown = samples.slice(-BEATS);
+  const oldest = shown[0];
+  return (
+    <>
       <div className="card beats">
         <div className="grow">
           <Heartbeat samples={samples} count={BEATS} />
@@ -77,6 +114,11 @@ export function DeviceDetail({ device, network, now, onBack }: DeviceDetailProps
         <h3>Time since last seen</h3>
         <AgeChart samples={samples} />
       </div>
-    </article>
+      {device.resources === undefined && (
+        <p className="muted small hint">
+          Its resources aren't recorded: run the monitor agent on it to see them here.
+        </p>
+      )}
+    </>
   );
 }

@@ -11,6 +11,11 @@ export interface DeviceView {
   /** Seconds since the Unix epoch, or null if never seen. */
   lastSeen: number | null;
   samples: Sample[];
+  /**
+   * The machine whose resources the server records for it, as
+   * `?host=` takes it (null: the server's own), or undefined when none is.
+   */
+  resources?: string | null | undefined;
 }
 
 /** A network and its devices. */
@@ -23,7 +28,7 @@ export interface NetworkGroup {
 
 /** Props of {@link DeviceList}. */
 interface DeviceListProps {
-  groups: NetworkGroup[];
+  group: NetworkGroup;
   selected: string | null;
   onSelect: (id: string) => void;
 }
@@ -31,57 +36,59 @@ interface DeviceListProps {
 /** How many beats each row shows. */
 const BEATS = 30;
 
-/** Every device, by network: its uptime, name and last checks. */
-export function DeviceList({ groups, selected, onSelect }: DeviceListProps) {
+/** A network's devices: their uptime, name, last checks, and whether their resources are recorded. */
+export function DeviceList({ group, selected, onSelect }: DeviceListProps) {
+  const online = group.devices.filter((device) => device.online).length;
   return (
-    <>
-      {groups.map((group) => {
-        const online = group.devices.filter((device) => device.online).length;
-        return (
-          <section key={group.title} aria-label={group.title} className="group">
-            <h2>
-              <span className={group.up ? "dot up" : "dot down"} aria-hidden="true" />
-              <span className="grow">{group.title}</span>
-              {group.up && (
-                <span className="count">
-                  {online} of {group.devices.length} online
+    <section aria-label={group.title} className="group">
+      <h2>
+        <span className={group.up ? "dot up" : "dot down"} aria-hidden="true" />
+        <span className="grow">{group.title}</span>
+        {group.up && (
+          <span className="count">
+            {online} of {group.devices.length} online
+          </span>
+        )}
+      </h2>
+      {!group.up && (
+        <p className="status error">{`Down${group.error ? `: ${group.error}` : ""}`}</p>
+      )}
+      {group.up && group.devices.length === 0 && <p className="empty">No devices</p>}
+      <ul>
+        {group.devices.map((device) => {
+          const percent = uptime(device.samples);
+          return (
+            <li key={device.id}>
+              <button
+                type="button"
+                className={device.id === selected ? "device selected" : "device"}
+                aria-pressed={device.id === selected}
+                onClick={() => onSelect(device.id)}
+              >
+                <span className="line">
+                  <span
+                    className={device.online ? "pill up" : "pill down"}
+                    title="Uptime over the last 24 h"
+                  >
+                    {formatUptime(percent)}
+                  </span>
+                  <span className="name">{device.name}</span>
+                  <span className="sr-only">{device.online ? "online" : "offline"}</span>
+                  {device.resources !== undefined && (
+                    <span className="recorded" title="Its resources are recorded">
+                      <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M2 14h12M4 11V7M8 11V3M12 11V6" />
+                      </svg>
+                      stats
+                    </span>
+                  )}
                 </span>
-              )}
-            </h2>
-            {!group.up && (
-              <p className="status error">{`Down${group.error ? `: ${group.error}` : ""}`}</p>
-            )}
-            {group.up && group.devices.length === 0 && <p className="empty">No devices</p>}
-            <ul>
-              {group.devices.map((device) => {
-                const percent = uptime(device.samples);
-                return (
-                  <li key={device.id}>
-                    <button
-                      type="button"
-                      className={device.id === selected ? "device selected" : "device"}
-                      aria-pressed={device.id === selected}
-                      onClick={() => onSelect(device.id)}
-                    >
-                      <span className="line">
-                        <span
-                          className={device.online ? "pill up" : "pill down"}
-                          title="Uptime over the last 24 h"
-                        >
-                          {formatUptime(percent)}
-                        </span>
-                        <span className="name">{device.name}</span>
-                        <span className="sr-only">{device.online ? "online" : "offline"}</span>
-                      </span>
-                      <Heartbeat samples={device.samples} count={BEATS} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
-    </>
+                <Heartbeat samples={device.samples} count={BEATS} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
