@@ -52,7 +52,7 @@ header h1 {
 
 main {
   padding: 8px 16px;
-  max-width: 1200px;
+  max-width: 1400px;
   margin: 0 auto;
 }
 
@@ -92,9 +92,13 @@ code {
   text-align: center;
 }
 
-/* List and detail pane side by side, as Uptime Kuma's; one at a time on a phone. */
+/*
+ * Networks sidebar, list and detail pane side by side, as Uptime Kuma's; on a
+ * phone the folded sidebar and the list, or the pane alone.
+ */
 .monitor {
   display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -104,27 +108,177 @@ code {
   min-width: 0;
 }
 
+/* Placed, not flowed: the unfolded sidebar leaves the flow on a phone. */
+.monitor > .list {
+  grid-column: 2;
+}
+
 @media (min-width: 860px) {
   .monitor {
-    grid-template-columns: 340px 1fr;
+    grid-template-columns: auto 320px minmax(0, 1fr);
   }
 
-  .list {
+  .monitor > .pane {
+    grid-column: 3;
+  }
+
+  .list,
+  .sidebar {
     position: sticky;
     top: 64px;
     max-height: calc(100vh - 80px);
     overflow: auto;
   }
 
-  .detail .back {
+  .detail .back,
+  .scrim {
     display: none;
   }
 }
 
 @media (max-width: 859px) {
   .monitor.picked .list,
+  .monitor.picked .sidebar,
   .monitor:not(.picked) .pane {
     display: none;
+  }
+
+  .monitor > .pane {
+    grid-column: 2;
+  }
+
+  .monitor.picked > .pane {
+    grid-column: 1 / -1;
+  }
+
+  /* Unfolded on a phone, the sidebar slides over the list. */
+  .monitor .sidebar.open {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 3;
+    width: min(260px, 80vw);
+    padding: max(12px, env(safe-area-inset-top)) 12px 12px;
+    background: var(--bg);
+    border-right: 1px solid var(--accent-bis);
+    box-shadow: 8px 0 24px #0008;
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    border: 0;
+    background: #0008;
+  }
+}
+
+/* The networks: names and counts unfolded, a rail of short names folded. */
+.sidebar {
+  width: 52px;
+  padding-top: 12px;
+}
+
+.sidebar.open {
+  width: 210px;
+}
+
+.sidebar button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+
+.sidebar .fold {
+  justify-content: center;
+  height: 36px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.sidebar.open .fold {
+  justify-content: flex-start;
+}
+
+.sidebar .chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(180deg);
+  transition: transform 200ms;
+}
+
+.sidebar.open .chevron {
+  transform: none;
+}
+
+.sidebar .fold:hover,
+.sidebar .network:hover {
+  background: var(--panel);
+}
+
+.sidebar li + li {
+  margin-top: 4px;
+}
+
+.sidebar .network {
+  padding: 8px 10px;
+}
+
+.sidebar:not(.open) .network {
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 2px;
+}
+
+.sidebar .network.selected {
+  background: var(--panel);
+  border-color: var(--accent-bis);
+}
+
+.network-name {
+  display: block;
+  font-weight: 600;
+}
+
+.network-short {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.sidebar:not(.open) .network-short {
+  font-size: 11px;
+  text-align: center;
+}
+
+.sidebar .network.selected .network-short {
+  color: var(--accent);
+}
+
+.sidebar .count {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .chevron {
+    transition: none;
   }
 }
 
@@ -171,6 +325,13 @@ code {
   display: flex;
   align-items: baseline;
   gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+
+.server-ping:hover,
+.server-ping.selected {
+  border-color: var(--accent);
 }
 
 .server-ping .label {
@@ -266,7 +427,30 @@ button.device.selected {
   background: var(--error);
 }
 
-/* Heartbeat: one rounded bar per check, newest on the right. */
+/* The tag on a device whose resources are recorded. */
+.recorded {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 1px 7px 1px 5px;
+  border: 1px solid var(--accent-bis);
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--info);
+}
+
+.recorded .icon {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* Heartbeat: one rounded bar per check, newest on the right; slim in the list. */
 .heartbeat {
   display: flex;
   gap: 3px;
@@ -288,6 +472,15 @@ button.device.selected {
 
 .heartbeat i.down {
   background: var(--error);
+}
+
+.device .heartbeat {
+  gap: 2px;
+  height: 8px;
+}
+
+.device .line {
+  margin-bottom: 4px;
 }
 
 /* Detail pane */
@@ -516,12 +709,11 @@ input {
   color: var(--bg);
 }
 
-/* Tabs in the header; the marker slides under the picked one, and follows a swipe. */
+/* Tabs over a device's views; the marker slides under the picked one, and follows a swipe. */
 .tabs {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  margin-left: 16px;
+  display: inline-grid;
+  margin: 0 0 12px;
   padding: 3px;
   border: 1px solid var(--accent-bis);
   border-radius: 999px;
@@ -547,7 +739,6 @@ input {
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc((100% - 6px) / 2);
   border-radius: 999px;
   background: var(--accent-bis);
   transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -555,9 +746,8 @@ input {
 
 /* The pages side by side; only the picked one is in view. */
 .pager {
-  /* clip, not hidden: the list's sticky position keeps working. */
+  /* clip, not hidden: sticky positions inside keep working. */
   overflow-x: clip;
-  margin: 0 -16px;
 }
 
 .track {
@@ -570,14 +760,14 @@ input {
   flex: 0 0 100%;
   min-width: 0;
   /* Fills the screen, so a swipe anywhere below a short page still lands on it. */
-  min-height: calc(100vh - 64px);
-  padding: 0 16px;
+  min-height: 60vh;
+  padding: 0 1px;
   transition: opacity 320ms;
 }
 
 /* The page out of view keeps no more height than the screen, and fades as it leaves. */
 .page.away {
-  max-height: calc(100vh - 64px);
+  max-height: 100vh;
   overflow: hidden;
   opacity: 0.4;
 }
@@ -601,12 +791,6 @@ input {
 }
 
 /* Resources */
-.resources .list ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .offline-note {
   color: var(--error);
 }
@@ -616,20 +800,11 @@ input {
   opacity: 0.12;
 }
 
-.tag {
-  padding: 1px 8px;
-  border-radius: 10px;
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--bg);
-}
-
 .bars {
   margin: 0;
 }
 
-.bars > div,
-.bars > .row {
+.bars > div {
   display: grid;
   grid-template-columns: 64px 1fr;
   align-items: center;
@@ -638,14 +813,12 @@ input {
   font-size: 13px;
 }
 
-.bars dt,
-.bars .key {
+.bars dt {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-.bars dd,
-.bars .value {
+.bars dd {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -683,63 +856,6 @@ input {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px 16px;
-}
-
-/* A machine in the list: up or down, name, uptime, a bar per main value. */
-.resources .list button.host {
-  display: block;
-  width: 100%;
-  margin: 2px 0 6px;
-  padding: 10px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: none;
-  text-align: left;
-}
-
-.resources .list button.host:hover {
-  background: var(--panel);
-}
-
-.resources .list button.host.selected {
-  border-color: var(--accent-bis);
-  background: var(--panel);
-}
-
-.resources .list button.host .line {
-  margin-bottom: 0;
-}
-
-.resources .list button.host .bars {
-  display: block;
-  margin-top: 6px;
-}
-
-/* On a phone the machines wrap into a row of chips above the machine. */
-@media (max-width: 859px) {
-  /* A lone machine needs no picker. */
-  .monitor.resources.picked .list:not(.single) {
-    display: block;
-  }
-
-  .resources .list h2,
-  .resources .list button.host .bars {
-    display: none;
-  }
-
-  .resources .list ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .resources .list button.host {
-    width: auto;
-    margin: 0;
-    padding: 4px 12px;
-    border-color: var(--accent-bis);
-    border-radius: 999px;
-  }
 }
 
 .range {
@@ -814,14 +930,24 @@ input {
   vertical-align: middle;
 }
 
+.hint {
+  margin: 4px 0 12px;
+  text-align: center;
+}
+
 .note {
   margin: -4px 0 4px;
   font-size: 12px;
   color: var(--muted);
 }
 
-.disks .bars > div,
-.bars > .row {
+.disks .bars > div {
   grid-template-columns: 80px 1fr;
   font-size: 14px;
+}
+
+/* After the bars, whose rule for `i` is less specific. */
+.device .heartbeat i {
+  max-width: 8px;
+  border-radius: 2px;
 }
