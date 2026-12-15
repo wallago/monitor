@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import { type History, loadHistory } from "../history";
 import type { NetworkState } from "../network";
+import type { HostSummary, LiveState } from "../resources";
 import { NetworkStatus } from "./NetworkStatus";
 
 afterEach(() => {
@@ -9,14 +10,28 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** Answers `/api/network` with `body` and `/api/history` with `history`. */
-function serve(body: NetworkState, history: History = {}) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) =>
-      Promise.resolve(new Response(JSON.stringify(url.endsWith("api/history") ? history : body))),
-    ),
-  );
+/**
+ * Answers `/api/network` with `body`, `/api/history` with `history`,
+ * `/api/resources/hosts` with `hosts`, and a machine's resources with `live`.
+ */
+function serve(
+  body: NetworkState,
+  history: History = {},
+  hosts: HostSummary[] = [],
+  live?: LiveState,
+) {
+  const fetch = vi.fn((url: string) => {
+    const answer = url.endsWith("api/history")
+      ? history
+      : url.endsWith("api/resources/hosts")
+        ? hosts
+        : url.startsWith("api/resources")
+          ? live
+          : body;
+    return Promise.resolve(new Response(JSON.stringify(answer)));
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
 }
 
 const now = Math.floor(Date.now() / 1000);
@@ -61,8 +76,94 @@ test("lists each network and its devices", async () => {
   expect(sponge.textContent).toContain("offline");
   expect(sponge.textContent).toContain("0%");
 
+  expect(screen.queryByRole("region", { name: "External network (Headscale)" })).toBeNull();
+});
+
+test("lists the network picked in the sidebar, and remembers it", async () => {
+  serve(state);
+  const { unmount } = render(<NetworkStatus />);
+  const sidebar = await screen.findByRole("navigation", { name: "Networks" });
+  expect(within(sidebar).getByRole("button", { name: /Personal network/ })).toHaveProperty(
+    "ariaCurrent",
+    "true",
+  );
+  fireEvent.click(within(sidebar).getByRole("button", { name: /External network/ }));
   const external = screen.getByRole("region", { name: "External network (Headscale)" });
   expect(within(external).getByText("Down: `headscale` failed: permission denied")).toBeDefined();
+  expect(screen.queryByRole("region", { name: "Personal network (wg0)" })).toBeNull();
+
+  unmount();
+  render(<NetworkStatus />);
+  expect(await screen.findByRole("region", { name: "External network (Headscale)" })).toBeDefined();
+});
+
+test("folds the sidebar into a rail", async () => {
+  serve(state);
+  render(<NetworkStatus />);
+  const fold = await screen.findByRole("button", { name: "Fold the networks" });
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(fold);
+  const unfold = screen.getByRole("button", { name: "Unfold the networks" });
+  expect(unfold.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByRole("button", { name: /Personal network/ }).textContent).toContain("wg0");
+  expect(localStorage.getItem("monitor.sidebar")).toBe("folded");
+});
+
+/** squid's agent, reporting to the server on coral. */
+const hosts: HostSummary[] = [
+  { host: "coral", own: true, online: true, last_seen: now, uptime_secs: 100, latest: null },
+  { host: "Squid", own: false, online: true, last_seen: now, uptime_secs: 100, latest: null },
+];
+
+const squidLive: LiveState = {
+  host: "Squid",
+  online: true,
+  last_seen: now,
+  uptime_secs: 3 * 3600,
+  interval_secs: 5,
+  latest: null,
+  live: [],
+  mounts: [],
+};
+
+test("tags the devices whose resources are recorded", async () => {
+  serve(state, {}, hosts);
+  render(<NetworkStatus />);
+  const squid = await screen.findByRole("button", { name: /squid/ });
+  await waitFor(() => expect(within(squid).getByText("stats")).toBeDefined());
+  const sponge = screen.getByRole("button", { name: /sponge/ });
+  expect(within(sponge).queryByText("stats")).toBeNull();
+});
+
+test("shows a recorded device's resources a swipe away", async () => {
+  const fetch = serve(state, {}, hosts, squidLive);
+  render(<NetworkStatus />);
+  const squid = await screen.findByRole("button", { name: /squid/ });
+  await waitFor(() => expect(within(squid).getByText("stats")).toBeDefined());
+  fireEvent.click(squid);
+  const detail = screen.getByRole("article", { name: "squid" });
+  expect(within(detail).getByRole("tab", { name: "Status", selected: true })).toBeDefined();
+  expect(fetch).not.toHaveBeenCalledWith("api/resources?host=Squid", expect.anything());
+
+  const pager = within(detail).getAllByRole("tabpanel", { hidden: true })[0]?.parentElement
+    ?.parentElement;
+  if (!pager) throw new Error("no pager");
+  const touch = { pointerId: 1, pointerType: "touch" };
+  fireEvent.pointerDown(pager, { ...touch, clientX: 300, clientY: 300 });
+  fireEvent.pointerMove(pager, { ...touch, clientX: 200, clientY: 305 });
+  fireEvent.pointerUp(pager, { ...touch, clientX: 150, clientY: 305 });
+
+  expect(within(detail).getByRole("tab", { name: "Resources", selected: true })).toBeDefined();
+  expect(await within(detail).findByText("up 3 h 0 min")).toBeDefined();
+  expect(fetch).toHaveBeenCalledWith("api/resources?host=Squid", expect.anything());
+});
+
+test("shows the server's own resources from its ping card", async () => {
+  serve(state, {}, hosts, { ...squidLive, host: "coral" });
+  render(<NetworkStatus />);
+  fireEvent.click(await screen.findByRole("button", { name: /Server ping/ }));
+  const detail = screen.getByRole("article", { name: "Server" });
+  expect(await within(detail).findByRole("heading", { name: "coral" })).toBeDefined();
 });
 
 test("shows the picked device's state and history", async () => {
@@ -101,6 +202,21 @@ test("shows the checks the server made while the app was closed", async () => {
   await waitFor(() =>
     expect(within(detail).getByRole("img", { name: "Last 3 checks: 2 up, 1 down" })).toBeDefined(),
   );
+});
+
+test("fetches everything again on a pull to refresh", async () => {
+  const fetch = serve(state, {}, hosts);
+  render(<NetworkStatus />);
+  await screen.findByRole("region", { name: "Personal network (wg0)" });
+  const before = fetch.mock.calls.filter(([url]) => url === "api/network").length;
+  fireEvent.touchStart(document, { touches: [{ clientX: 200, clientY: 100 }] });
+  fireEvent.touchMove(document, { touches: [{ clientX: 200, clientY: 200 }] });
+  fireEvent.touchMove(document, { touches: [{ clientX: 200, clientY: 300 }] });
+  fireEvent.touchEnd(document, { touches: [] });
+  await waitFor(() =>
+    expect(fetch.mock.calls.filter(([url]) => url === "api/network").length).toBe(before + 1),
+  );
+  expect(fetch.mock.calls.filter(([url]) => url === "api/resources/hosts").length).toBe(2);
 });
 
 test("says when the server can't be reached", async () => {
