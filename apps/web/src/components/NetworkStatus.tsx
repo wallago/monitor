@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   deviceId,
   fetchHistory,
@@ -14,6 +14,7 @@ import { fetchHosts, type HostSummary } from "../resources";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceList, type NetworkGroup } from "./DeviceList";
 import { NetworkSidebar } from "./NetworkSidebar";
+import { PullToRefresh, RefreshContext } from "./PullToRefresh";
 import { Resources } from "./Resources";
 
 /** How often the state is refreshed, in milliseconds. */
@@ -80,7 +81,12 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const [network, setNetwork] = useState(() => stored(NETWORK_KEY) ?? "personal");
   // A phone starts folded: unfolded, the sidebar covers the list.
   const [open, setOpen] = useState(() => !narrow() && stored(SIDEBAR_KEY) !== "folded");
+  // Bumped by a pull to refresh: every fetch runs again at once.
+  const [tick, setTick] = useState(0);
+  // Settles the pull's spinner once the networks are fetched again.
+  const refreshed = useRef<(() => void) | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` changes on a pull to refresh, to fetch again at once.
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
@@ -101,6 +107,10 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
           if (!controller.signal.aborted) {
             setError(reason instanceof Error ? reason.message : String(reason));
           }
+        })
+        .finally(() => {
+          refreshed.current?.();
+          refreshed.current = null;
         });
     };
     load();
@@ -109,10 +119,11 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
       clearInterval(timer);
       controller.abort();
     };
-  }, [server]);
+  }, [server, tick]);
 
   // The server checks while the app is closed: take its history on opening,
   // on coming back to the app, and now and then while open.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` changes on a pull to refresh, to fetch again at once.
   useEffect(() => {
     const controller = new AbortController();
     const sync = () => {
@@ -139,9 +150,10 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
       document.removeEventListener("visibilitychange", onVisible);
       controller.abort();
     };
-  }, [server]);
+  }, [server, tick]);
 
   // Which machines have their resources recorded, to tag their devices.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` changes on a pull to refresh, to fetch again at once.
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
@@ -164,17 +176,32 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
       clearInterval(timer);
       controller.abort();
     };
-  }, [server]);
+  }, [server, tick]);
+
+  const refresh = () =>
+    new Promise<void>((resolve) => {
+      refreshed.current?.();
+      refreshed.current = resolve;
+      setTick((past) => past + 1);
+    });
+  /** `content`, which a pull from the top refreshes. */
+  const refreshable = (content: ReactNode) => (
+    <PullToRefresh onRefresh={refresh}>
+      <RefreshContext value={tick}>{content}</RefreshContext>
+    </PullToRefresh>
+  );
 
   if (state === null) {
-    return error ? (
-      <p role="status" className="status error">
-        Server unreachable: {error}
-      </p>
-    ) : (
-      <p role="status" className="empty">
-        Loading…
-      </p>
+    return refreshable(
+      error ? (
+        <p role="status" className="status error">
+          Server unreachable: {error}
+        </p>
+      ) : (
+        <p role="status" className="empty">
+          Loading…
+        </p>
+      ),
     );
   }
 
@@ -200,7 +227,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
     store(SIDEBAR_KEY, open ? "folded" : "open");
   };
 
-  return (
+  return refreshable(
     <div className={picked || serverPicked ? "monitor picked" : "monitor"}>
       <NetworkSidebar
         networks={groups.map((entry) => ({
@@ -265,7 +292,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
           <p className="empty">Pick a device to see its history.</p>
         )}
       </section>
-    </div>
+    </div>,
   );
 }
 

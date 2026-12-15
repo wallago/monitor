@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ago } from "../network";
 import {
   type Bucket,
@@ -16,6 +16,7 @@ import {
   type Range,
   type Sample,
 } from "../resources";
+import { RefreshContext } from "./PullToRefresh";
 import { type Point, ResourceChart, type Series } from "./ResourceChart";
 
 /** How often the live state is refreshed, in milliseconds. */
@@ -76,7 +77,9 @@ export function Resources({
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [range, setRange] = useState<Range>("live");
   const [error, setError] = useState<string | null>(null);
+  const tick = useContext(RefreshContext);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` changes on a pull to refresh, to fetch again at once.
   useEffect(() => {
     if (!active) {
       return;
@@ -111,7 +114,7 @@ export function Resources({
       clearInterval(historyTimer);
       controller.abort();
     };
-  }, [server, active, range, host]);
+  }, [server, active, range, host, tick]);
 
   if (live === null) {
     return error ? (
