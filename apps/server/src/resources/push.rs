@@ -55,7 +55,11 @@ pub(crate) fn token_hash(token: &str) -> String {
 }
 
 /// Whether `headers` carry the token `host` was given.
-fn authorized(tokens: &BTreeMap<String, String>, host: &str, headers: &HeaderMap) -> bool {
+pub(crate) fn authorized(
+    tokens: &BTreeMap<String, String>,
+    host: &str,
+    headers: &HeaderMap,
+) -> bool {
     let Some(expected) = tokens.get(host) else {
         return false;
     };

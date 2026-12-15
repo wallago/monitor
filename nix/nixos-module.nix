@@ -32,6 +32,9 @@ let
       };
     }
   );
+  # Reads the state of the units `settings.services.checks` lists, over D-Bus,
+  # which any user may do.
+  systemctl = lib.getExe' config.systemd.package "systemctl";
   # Options every service of the module runs with.
   hardening = {
     Restart = "on-failure";
@@ -71,6 +74,10 @@ in
           server.port = 3000;
           wireguard.interface = "wg0";
           wireguard.peers.squid = "<public key>";
+          services.checks.attic = {
+            unit = "atticd.service";
+            url = "http://127.0.0.1:8080/";
+          };
           supabase = {
             url = "https://<ref>.supabase.co";
             key_file = config.sops.secrets.monitor-supabase-key.path;
@@ -140,6 +147,7 @@ in
         example = lib.literalExpression ''
           {
             resources.mounts = [ "/" "/nix" ];
+            services.checks.todo.unit = "todo.service";
             agent.push_secs = 30;
           }
         '';
@@ -162,6 +170,9 @@ in
     })
 
     (lib.mkIf agent.enable {
+      # Absolute path: the agent doesn't rely on its PATH to find it.
+      services.monitor.agent.settings.services.systemctl = lib.mkDefault systemctl;
+
       systemd.services.monitor-agent = {
         description = "monitor agent";
         wantedBy = [ "multi-user.target" ];
@@ -189,6 +200,7 @@ in
         server.port = lib.mkDefault 3000;
         # Absolute paths: the service doesn't rely on its PATH to find them.
         wireguard.command = lib.mkDefault (lib.getExe' pkgs.wireguard-tools "wg");
+        services.systemctl = lib.mkDefault systemctl;
         headscale.command = lib.mkIf headscale.enable (lib.mkDefault (lib.getExe headscale.package));
       };
 
