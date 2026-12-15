@@ -137,14 +137,14 @@ code {
 }
 
 @media (max-width: 859px) {
+  .monitor > .pane {
+    grid-column: 2;
+  }
+
   .monitor.picked .list,
   .monitor.picked .sidebar,
   .monitor:not(.picked) .pane {
     display: none;
-  }
-
-  .monitor > .pane {
-    grid-column: 2;
   }
 
   .monitor.picked > .pane {
