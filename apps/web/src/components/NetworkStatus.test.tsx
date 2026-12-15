@@ -204,6 +204,21 @@ test("shows the checks the server made while the app was closed", async () => {
   );
 });
 
+test("fetches everything again on a pull to refresh", async () => {
+  const fetch = serve(state, {}, hosts);
+  render(<NetworkStatus />);
+  await screen.findByRole("region", { name: "Personal network (wg0)" });
+  const before = fetch.mock.calls.filter(([url]) => url === "api/network").length;
+  fireEvent.touchStart(document, { touches: [{ clientX: 200, clientY: 100 }] });
+  fireEvent.touchMove(document, { touches: [{ clientX: 200, clientY: 200 }] });
+  fireEvent.touchMove(document, { touches: [{ clientX: 200, clientY: 300 }] });
+  fireEvent.touchEnd(document, { touches: [] });
+  await waitFor(() =>
+    expect(fetch.mock.calls.filter(([url]) => url === "api/network").length).toBe(before + 1),
+  );
+  expect(fetch.mock.calls.filter(([url]) => url === "api/resources/hosts").length).toBe(2);
+});
+
 test("says when the server can't be reached", async () => {
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   render(<NetworkStatus />);

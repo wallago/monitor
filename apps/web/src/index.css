@@ -27,6 +27,8 @@ button {
 
 body {
   margin: 0;
+  /* The app's own pull to refresh, not the browser's reload. */
+  overscroll-behavior-y: contain;
   background: var(--bg);
   color: var(--text);
   padding-bottom: 96px;
@@ -950,4 +952,65 @@ input {
 .device .heartbeat i {
   max-width: 8px;
   border-radius: 2px;
+}
+
+/* Pull to refresh: a spinner drops from under the header, follows the finger, turns while it refreshes. */
+.pull {
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 4px);
+  left: 50%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: -18px;
+  border: 1px solid var(--accent-bis);
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 4px 12px #0008;
+  color: var(--muted);
+  pointer-events: none;
+  transition:
+    transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 250ms;
+}
+
+.pull.dragging {
+  transition: none;
+}
+
+.pull.ready,
+.pull.refreshing {
+  color: var(--accent);
+}
+
+.pull svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pull.refreshing svg {
+  animation: spin 800ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pull {
+    transition: none;
+  }
+
+  .pull.refreshing svg {
+    animation-duration: 2s;
+  }
 }
