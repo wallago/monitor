@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5 - 2026-12-15
+
+### 🚀 Features
+
+- *(web)* Pull down from the top to refresh  by @wallago in [#23](https://github.com/wallago/monitor/pull/23)
+- *(web)* Pick the network in a sidebar and swipe to a device's resources  by @wallago in [#21](https://github.com/wallago/monitor/pull/21)
+
+
+**Full Changelog**: https://github.com/wallago/monitor/compare/v0.1.4...v0.1.5
+
 ## 0.1.4 - 2026-12-14
 
 ### 🚀 Features
