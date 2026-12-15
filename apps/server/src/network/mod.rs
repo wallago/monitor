@@ -48,7 +48,7 @@ pub(crate) fn unix_now() -> u64 {
 ///
 /// Any failure (missing binary, non-zero exit, timeout) comes back as a
 /// message fit to show the user.
-async fn run(program: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) async fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())

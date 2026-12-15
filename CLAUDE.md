@@ -34,6 +34,12 @@ after the repo-wide checks.
   lists them. `src/agent.rs` is agent mode (`[agent]`, the NixOS module's
   `services.monitor.agent`): the same sampler, pushed to the server instead of
   served, with a day of samples kept while the server is out of reach.
+- `src/services/`: checks the services `[services.checks]` lists (a systemd
+  unit through `systemctl show`, an HTTP probe, or both) on a timer, and
+  takes in agents' checks through `POST /api/services/push` with the same
+  tokens; `/api/services` serves every host's states with their recent
+  checks, `/api/services/history` one service's day, and `service_checks`
+  in Supabase keeps them across restarts.
 - `src/server/`: axum server and its `/health` probe; routes are added in `routes()`.
 - `supabase/`: the database. `config.toml` sets up the local stack,
   `migrations/` builds the schema, `seed.sql` fills the local database, and

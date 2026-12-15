@@ -16,6 +16,8 @@ pub(crate) mod history;
 pub(crate) mod resources;
 /// Server settings.
 pub(crate) mod server;
+/// Services settings.
+pub(crate) mod services;
 /// Supabase project settings.
 pub(crate) mod supabase;
 /// Personal network (`WireGuard`) settings.
@@ -39,6 +41,8 @@ pub(crate) struct Config {
     pub(crate) supabase: Option<supabase::SupabaseConfig>,
     /// System resources config.
     pub(crate) resources: resources::ResourcesConfig,
+    /// Services on this machine to check, such as `atticd`.
+    pub(crate) services: services::ServicesConfig,
     /// Agent mode: send this machine's resources to a server elsewhere, and
     /// run nothing else.
     pub(crate) agent: Option<agent::AgentConfig>,
@@ -74,7 +78,13 @@ impl Config {
         let raw = std::fs::read_to_string(path)
             .map_err(|error| Error::Config(format!("{}: {error}", path.display())))?;
         // Deserialize content in TOML format
-        toml::from_str(&raw).map_err(|error| Error::Config(format!("{}: {error}", path.display())))
+        let config: Self = toml::from_str(&raw)
+            .map_err(|error| Error::Config(format!("{}: {error}", path.display())))?;
+        config
+            .services
+            .validate()
+            .map_err(|error| Error::Config(format!("{}: {error}", path.display())))?;
+        Ok(config)
     }
 }
 

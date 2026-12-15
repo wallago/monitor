@@ -20,6 +20,8 @@ pub(crate) mod network;
 pub mod prelude;
 /// This machine's CPU, GPU, memory, power, temperatures, disks and network.
 pub(crate) mod resources;
+/// Services on this machine and other hosts, such as `atticd`.
+pub(crate) mod services;
 
 /// Web layer.
 pub mod server;
@@ -44,7 +46,7 @@ pub async fn run(args: &Args) -> Result<()> {
             result = tokio::signal::ctrl_c() => {
                 tracing::info!("Interrupted: {:?}", result);
             },
-            result = agent::start(&config.resources, agent) => {
+            result = agent::start(&config, agent) => {
                 tracing::info!("Agent stopped: {:?}", result);
                 result?;
             },
@@ -59,20 +61,25 @@ pub async fn run(args: &Args) -> Result<()> {
         .transpose()?;
     let history = history::SharedHistory::default();
     let resources = resources::SharedStore::default();
+    let services = services::SharedServices::default();
 
     // Runs until Ctrl-C or until any component stops.
     tokio::select! {
         result = tokio::signal::ctrl_c() => {
             tracing::info!("Interrupted: {:?}", result);
         },
-        result = server::start(&config, history.clone(), resources.clone()) => {
+        result = server::start(&config, history.clone(), resources.clone(), services.clone()) => {
             tracing::info!("Server stopped: {:?}", result);
         },
         result = history::start(&config, store.clone(), history) => {
             tracing::info!("Background checks stopped: {:?}", result);
         },
-        result = resources::start(&config.resources, store, resources) => {
+        result = resources::start(&config.resources, store.clone(), resources) => {
             tracing::info!("Resource sampling stopped: {:?}", result);
+        },
+        result = services::start(&config.services, &config.resources, store, services) => {
+            tracing::info!("Service checks stopped: {:?}", result);
+            result?;
         },
     }
     Ok(())

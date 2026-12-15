@@ -53,8 +53,27 @@ interfaces = []
 [resources.agents]
 squid = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-# Agent mode, on another host: send this machine's resources to the server
-# above and run nothing else. Leave it out on the server itself.
+# Services on this machine to check, each by the name the page shows: its
+# systemd unit (up while `active`), a URL (up on a 2xx or 3xx answer), or both.
+# Checks are kept `keep_secs`, and saved to `[supabase]` if it is set. An agent
+# checks the services in its own `[services]` and sends them here.
+[services]
+interval_secs = 30
+keep_secs     = 86400
+# Seconds an HTTP probe may take.
+timeout_secs = 5
+systemctl    = "systemctl"
+
+[services.checks.attic]
+unit = "atticd.service"
+url  = "http://127.0.0.1:5504/"
+
+[services.checks.headscale]
+unit = "headscale.service"
+
+# Agent mode, on another host: send this machine's resources and service
+# checks to the server above and run nothing else. Leave it out on the
+# server itself.
 # [agent]
 # url        = "http://10.100.0.1:5506"
 # token_file = "/run/credentials/monitor-agent.service/token"

@@ -90,7 +90,8 @@
           checks = {
             build = inputs.self.packages.${system}.monitor-debug;
             # The systemd unit the NixOS module writes, for a host that enables it
-            # with Headscale next to it, saves its history to Supabase and reads power.
+            # with Headscale next to it, saves its history to Supabase, reads power
+            # and checks a service.
             # The unit loads the key as a credential and the config points there.
             nixos-module =
               let
@@ -111,6 +112,7 @@
                             url = "https://example.supabase.co";
                             key_file = "/run/secrets/monitor-supabase-key";
                           };
+                          settings.services.checks.attic.unit = "atticd.service";
                         };
                       }
                     ];
@@ -121,6 +123,8 @@
                 config=$(grep -o '/nix/store/[^ ]*-monitor.toml' ${unit}/monitor.service)
                 grep -q 'key_file = "/run/credentials/monitor.service/supabase-key"' "$config"
                 grep -q 'SupplementaryGroups=monitor-power' ${unit}/monitor.service
+                grep -q 'unit = "atticd.service"' "$config"
+                grep -q 'systemctl = "/nix/store/.*/bin/systemctl"' "$config"
                 cp -r ${unit} $out
               '';
             # An agent's unit: its own service, the token handed over as a
@@ -155,6 +159,7 @@
                 grep -q 'token_file = "/run/credentials/monitor-agent.service/token"' "$config"
                 grep -q 'url = "http://10.100.0.1:5506"' "$config"
                 grep -q '"/nix"' "$config"
+                grep -q 'systemctl = "/nix/store/.*/bin/systemctl"' "$config"
                 cp -r ${unit} $out
               '';
             # Without Supabase, the config file has no `[supabase]` table at

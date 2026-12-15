@@ -1,19 +1,26 @@
-//! Agent mode: samples this machine like the server samples its own, and
-//! sends the samples to the server every `push_secs`.
+//! Agent mode: samples this machine like the server samples its own, checks
+//! its services, and sends both to the server every `push_secs`.
 //!
-//! Samples the server hasn't taken wait for the next push, up to a day of
-//! them, so a network drop leaves no hole; only time the machine was off does.
+//! Samples and checks the server hasn't taken wait for the next push, up to a
+//! day of them, so a network drop leaves no hole; only time the machine was
+//! off does.
 
 use std::{collections::VecDeque, time::Duration};
 
 use reqwest::{Client, header::HeaderValue};
+use serde::Serialize;
 
 use crate::{
-    config::{agent::AgentConfig, resources::ResourcesConfig},
+    config::{Config, agent::AgentConfig},
     prelude::*,
     resources::{
         Sample, Sampler, Snapshot,
         push::{MAX_SAMPLES, Push},
+        unix_now,
+    },
+    services::{
+        Checker, Reading,
+        push::{MAX_READINGS, Push as ServicesPush},
     },
 };
 
@@ -75,7 +82,7 @@ impl Outbox {
 struct Sender {
     /// HTTP client, reused across pushes.
     client: Client,
-    /// `<url>/api/resources/push`.
+    /// The server's address, without a trailing `/`.
     url: String,
     /// `Bearer <token>`.
     bearer: HeaderValue,
@@ -96,16 +103,16 @@ impl Sender {
         let _already = rustls::crypto::ring::default_provider().install_default();
         Ok(Self {
             client: Client::builder().timeout(TIMEOUT).build()?,
-            url: format!("{}/api/resources/push", config.url.trim_end_matches('/')),
+            url: config.url.trim_end_matches('/').to_string(),
             bearer,
         })
     }
 
-    /// Sends `push`.
-    async fn send(&self, push: &Push) -> Result<()> {
+    /// Sends `push` to the server's `path`.
+    async fn send<T: Serialize>(&self, path: &str, push: &T) -> Result<()> {
         let body = serde_json::to_vec(push).map_err(std::io::Error::other)?;
         self.client
-            .post(&self.url)
+            .post(format!("{}{path}", self.url))
             .header("authorization", self.bearer.clone())
             .header("content-type", "application/json")
             .body(body)
@@ -116,29 +123,102 @@ impl Sender {
     }
 }
 
-/// Samples this machine and sends what it reads to the server, until the
-/// process stops.
+/// Service checks waiting to be sent.
+#[derive(Debug, Default)]
+struct CheckOutbox {
+    /// Checks not sent yet, oldest first.
+    readings: VecDeque<Reading>,
+    /// Most checks kept.
+    capacity: usize,
+}
+
+impl CheckOutbox {
+    /// An outbox keeping a day of checks of `services` services, taken every
+    /// `interval_secs`.
+    fn new(interval_secs: u64, services: usize) -> Self {
+        let per_service = usize::try_from(KEPT_SECS / interval_secs.max(1)).unwrap_or(usize::MAX);
+        Self {
+            readings: VecDeque::new(),
+            capacity: per_service.saturating_mul(services.max(1)),
+        }
+    }
+
+    /// Takes in a round of checks, dropping the oldest when full.
+    fn add(&mut self, readings: Vec<Reading>) {
+        self.readings.extend(readings);
+        let excess = self.readings.len().saturating_sub(self.capacity);
+        self.readings.drain(..excess);
+    }
+
+    /// The next push: the oldest checks, at most [`MAX_READINGS`].
+    fn next(&self, host: &str, interval_secs: u64) -> ServicesPush {
+        ServicesPush {
+            host: host.to_string(),
+            interval_secs,
+            readings: self.readings.iter().take(MAX_READINGS).cloned().collect(),
+        }
+    }
+
+    /// Drops the `count` oldest checks, once the server has them.
+    fn sent(&mut self, count: usize) {
+        self.readings.drain(..count.min(self.readings.len()));
+    }
+}
+
+/// Logs a push's outcome once per change, so a long outage logs twice.
+#[derive(Debug, Default)]
+struct Health {
+    /// Whether the last push failed.
+    failing: bool,
+}
+
+impl Health {
+    /// Notes that a push worked.
+    fn ok(&mut self) {
+        if self.failing {
+            tracing::info!("Server reachable again");
+            self.failing = false;
+        }
+    }
+
+    /// Notes that a push of `what` failed with `error`.
+    fn failed(&mut self, what: &str, error: &Error) {
+        if !self.failing {
+            tracing::warn!("Could not send {what}, keeping them for the next try: {error}");
+            self.failing = true;
+        }
+    }
+}
+
+/// Samples this machine, checks its services, and sends what it gathers to
+/// the server, until the process stops.
 ///
 /// # Errors
 ///
 /// Returns an error if the token can't be read; a push that fails is logged
 /// and retried.
-pub(crate) async fn start(resources: &ResourcesConfig, config: &AgentConfig) -> Result<()> {
-    let sender = Sender::new(config)?;
+pub(crate) async fn start(config: &Config, agent: &AgentConfig) -> Result<()> {
+    let resources = &config.resources;
+    let sender = Sender::new(agent)?;
+    let checker = Checker::new(&config.services)?;
     let mut sampler = Sampler::new(resources);
-    let host = config.host.clone().unwrap_or_else(|| sampler.host());
+    let host = agent.host.clone().unwrap_or_else(|| sampler.host());
     let interval_secs = resources.interval_secs.max(1);
-    let push_secs = config.push_secs.max(1);
+    let check_secs = config.services.interval_secs.max(1);
+    let push_secs = agent.push_secs.max(1);
     let mut outbox = Outbox::new(interval_secs);
-    tracing::info!("Sending {host}'s resources to {}", config.url);
+    let mut checks = CheckOutbox::new(check_secs, config.services.checks.len());
+    tracing::info!("Sending {host}'s resources to {}", agent.url);
 
     let mut read_ticks = tokio::time::interval(Duration::from_secs(interval_secs));
     read_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut check_ticks = tokio::time::interval(Duration::from_secs(check_secs));
+    check_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut push_ticks = tokio::time::interval(Duration::from_secs(push_secs));
     push_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The first push waits for samples.
     push_ticks.tick().await;
-    let mut failing = false;
+    let mut health = Health::default();
     loop {
         tokio::select! {
             _ = read_ticks.tick() => {
@@ -146,31 +226,34 @@ pub(crate) async fn start(resources: &ResourcesConfig, config: &AgentConfig) -> 
                     outbox.add(snapshot);
                 }
             }
+            _ = check_ticks.tick(), if !checker.is_empty() => {
+                checks.add(checker.check_all(unix_now()).await);
+            }
             _ = push_ticks.tick() => {
                 // A backlog goes in parts, one after the other.
                 loop {
                     let push = outbox.next(&host, interval_secs, push_secs);
                     let count = push.samples.len();
-                    match sender.send(&push).await {
+                    match sender.send("/api/resources/push", &push).await {
                         Ok(()) => {
-                            if failing {
-                                tracing::info!("Server reachable again");
-                                failing = false;
-                            }
+                            health.ok();
                             outbox.sent(count);
                             if count < MAX_SAMPLES || outbox.samples.is_empty() {
                                 break;
                             }
                         }
                         Err(error) => {
-                            if !failing {
-                                tracing::warn!(
-                                    "Could not send resources, keeping them for the next try: {error}"
-                                );
-                                failing = true;
-                            }
+                            health.failed("resources", &error);
                             break;
                         }
+                    }
+                }
+                while !checks.readings.is_empty() && !health.failing {
+                    let push = checks.next(&host, check_secs);
+                    let count = push.readings.len();
+                    match sender.send("/api/services/push", &push).await {
+                        Ok(()) => checks.sent(count),
+                        Err(error) => health.failed("service checks", &error),
                     }
                 }
             }
@@ -239,6 +322,31 @@ mod tests {
         assert_eq!(outbox.next("squid", 5, 15).uptime_secs, Some(1.0));
     }
 
+    #[test]
+    fn keeps_a_day_of_checks_and_sends_them_in_parts() {
+        let mut checks = CheckOutbox::new(3600, 2);
+        for hour in 0..30 {
+            checks.add(vec![
+                Reading {
+                    name: "a".to_string(),
+                    t: hour * 3600,
+                    ..Reading::default()
+                },
+                Reading {
+                    name: "b".to_string(),
+                    t: hour * 3600,
+                    ..Reading::default()
+                },
+            ]);
+        }
+        assert_eq!(checks.readings.len(), 48);
+        assert_eq!(checks.readings.front().map(|r| r.t), Some(6 * 3600));
+        let push = checks.next("krill", 3600);
+        assert_eq!(push.readings.len(), 48);
+        checks.sent(push.readings.len());
+        assert_eq!(checks.readings, VecDeque::new());
+    }
+
     #[tokio::test]
     async fn a_push_to_nowhere_is_an_error() -> Result<()> {
         let path = std::env::temp_dir().join(format!(
@@ -254,7 +362,12 @@ mod tests {
             host: None,
             push_secs: 15,
         })?;
-        assert!(sender.send(&Push::default()).await.is_err());
+        assert!(
+            sender
+                .send("/api/resources/push", &Push::default())
+                .await
+                .is_err()
+        );
         Ok(())
     }
 }
