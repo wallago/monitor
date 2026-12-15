@@ -1,13 +1,18 @@
-import type { Sample } from "../history";
+/** One check, as a beat shows it. */
+interface Beat {
+  /** Seconds since the Unix epoch. */
+  t: number;
+  up: boolean;
+}
 
 /** Props of {@link Heartbeat}. */
 interface HeartbeatProps {
-  samples: Sample[];
+  samples: Beat[];
   /** How many beats to show; the newest is on the right. */
   count: number;
 }
 
-/** The last checks of a device as a row of beats: green when online, red when not. */
+/** The last checks of a device or a service as a row of beats: green when online, red when not. */
 export function Heartbeat({ samples, count }: HeartbeatProps) {
   const shown = samples.slice(-count);
   const down = shown.filter((sample) => !sample.up).length;

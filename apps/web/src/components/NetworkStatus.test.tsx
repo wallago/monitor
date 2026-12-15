@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { type History, loadHistory } from "../history";
 import type { NetworkState } from "../network";
 import type { HostSummary, LiveState } from "../resources";
+import type { HostServices } from "../services";
 import { NetworkStatus } from "./NetworkStatus";
 
 afterEach(() => {
@@ -12,22 +13,26 @@ afterEach(() => {
 
 /**
  * Answers `/api/network` with `body`, `/api/history` with `history`,
- * `/api/resources/hosts` with `hosts`, and a machine's resources with `live`.
+ * `/api/resources/hosts` with `hosts`, a machine's resources with `live`,
+ * and `/api/services` with `services`.
  */
 function serve(
   body: NetworkState,
   history: History = {},
   hosts: HostSummary[] = [],
   live?: LiveState,
+  services: HostServices[] = [],
 ) {
   const fetch = vi.fn((url: string) => {
     const answer = url.endsWith("api/history")
       ? history
-      : url.endsWith("api/resources/hosts")
-        ? hosts
-        : url.startsWith("api/resources")
-          ? live
-          : body;
+      : url.endsWith("api/services")
+        ? services
+        : url.endsWith("api/resources/hosts")
+          ? hosts
+          : url.startsWith("api/resources")
+            ? live
+            : body;
     return Promise.resolve(new Response(JSON.stringify(answer)));
   });
   vi.stubGlobal("fetch", fetch);
@@ -223,4 +228,45 @@ test("says when the server can't be reached", async () => {
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   render(<NetworkStatus />);
   expect((await screen.findByRole("status")).textContent).toBe("Server unreachable: offline");
+});
+
+test("shows a device's services and tags its card", async () => {
+  const services: HostServices[] = [
+    {
+      host: "squid",
+      own: false,
+      fresh: true,
+      last_seen: now,
+      interval_secs: 30,
+      services: [
+        {
+          name: "docker",
+          status: "up",
+          t: now,
+          unit: "docker.service",
+          unit_state: "active (running)",
+          recent: [{ t: now, up: true, ms: null }],
+          uptime: 1,
+        },
+        {
+          name: "syncthing",
+          status: "down",
+          t: now,
+          unit: "syncthing.service",
+          unit_state: "failed (failed)",
+          error: "`syncthing.service` is failed (failed)",
+          recent: [{ t: now, up: false, ms: null }],
+          uptime: 0,
+        },
+      ],
+    },
+  ];
+  serve(state, {}, [], undefined, services);
+  render(<NetworkStatus />);
+
+  const squid = await screen.findByRole("button", { name: /squid/ });
+  await waitFor(() => expect(squid.textContent).toContain("1/2 services"));
+  fireEvent.click(squid);
+  fireEvent.click(screen.getByRole("tab", { name: "Services" }));
+  expect(screen.getByText("`syncthing.service` is failed (failed)")).toBeDefined();
 });

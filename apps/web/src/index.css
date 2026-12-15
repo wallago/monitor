@@ -452,6 +452,31 @@ button.device.selected {
   stroke-linecap: round;
 }
 
+/* The tag on a device whose machine checks services: how many are up. */
+.services-tag {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--accent-bis);
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.recorded + .services-tag {
+  margin-left: 0;
+}
+
+.services-tag.down {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.pill.stale,
+.pill.unknown {
+  background: var(--muted);
+}
+
 /* Heartbeat: one rounded bar per check, newest on the right; slim in the list. */
 .heartbeat {
   display: flex;
@@ -1013,4 +1038,30 @@ input {
   .pull.refreshing svg {
     animation-duration: 2s;
   }
+}
+
+/* A host's services: one card each, its state, its last checks. */
+.services ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.service .line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.service .heartbeat {
+  gap: 2px;
+  height: 16px;
+}
+
+.service .status.error,
+.service-meta {
+  margin: 6px 0 0;
 }
