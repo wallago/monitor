@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6 - 2026-12-17
+
+### 🚀 Features
+
+- *(web)* Show each host's services next to its resources  by @wallago in [#25](https://github.com/wallago/monitor/pull/25)
+- *(server)* Check services like Attic on every host  by @wallago in [#22](https://github.com/wallago/monitor/pull/22)
+
+
+**Full Changelog**: https://github.com/wallago/monitor/compare/v0.1.5...v0.1.6
+
 ## 0.1.5 - 2026-12-15
 
 ### 🚀 Features
