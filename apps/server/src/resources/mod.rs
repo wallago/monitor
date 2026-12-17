@@ -500,6 +500,35 @@ impl Hosts {
     }
 }
 
+/// Whether an agent is still reporting, as the alerts see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AgentStatus {
+    /// Machine name.
+    pub(crate) host: String,
+    /// Whether it reported within three of its pushes.
+    pub(crate) online: bool,
+    /// When it last reported, in seconds since the Unix epoch.
+    pub(crate) last_seen: u64,
+}
+
+impl Hosts {
+    /// Every agent heard from at least once; one never heard from since the
+    /// server started, with no saved history, is left out.
+    pub(crate) fn agents(&self, now: u64) -> Vec<AgentStatus> {
+        self.stores
+            .values()
+            .filter(|store| store.host != self.own)
+            .filter_map(|store| {
+                Some(AgentStatus {
+                    host: store.host.clone(),
+                    online: store.online(now),
+                    last_seen: store.last_seen?,
+                })
+            })
+            .collect()
+    }
+}
+
 /// The stores, shared between the sampler, the agents' pushes and the routes.
 pub(crate) type SharedStore = Arc<RwLock<Hosts>>;
 

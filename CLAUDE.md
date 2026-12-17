@@ -40,6 +40,10 @@ after the repo-wide checks.
   tokens; `/api/services` serves every host's states with their recent
   checks, `/api/services/history` one service's day, and `service_checks`
   in Supabase keeps them across restarts.
+- `src/alerts.rs`: `[ntfy]`, alerts to an ntfy topic when a service goes down
+  or an agent stops reporting, and once it recovers. It looks at the services'
+  and agents' states on a timer and sends a change only once it has held
+  `confirm` looks; alerts that fail to send wait for the next look.
 - `src/server/`: axum server and its `/health` probe; routes are added in `routes()`.
 - `supabase/`: the database. `config.toml` sets up the local stack,
   `migrations/` builds the schema, `seed.sql` fills the local database, and

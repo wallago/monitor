@@ -164,6 +164,41 @@ impl Services {
     }
 }
 
+/// One service's state now, as the alerts see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Status {
+    /// Machine name.
+    pub(crate) host: String,
+    /// Service name.
+    pub(crate) service: String,
+    /// Whether its newest check passed.
+    pub(crate) up: bool,
+    /// Why it is down: the probe's error, else the unit's state.
+    pub(crate) detail: Option<String>,
+}
+
+impl Services {
+    /// Every service's newest state, for hosts that checked lately: a host
+    /// gone quiet leaves its services out, since its states no longer hold.
+    pub(crate) fn statuses(&self, now: u64) -> Vec<Status> {
+        self.hosts
+            .iter()
+            .filter(|(_, host)| host.fresh(now))
+            .flat_map(|(host, entry)| {
+                entry.services.iter().filter_map(move |(name, service)| {
+                    let reading = service.current.as_ref()?;
+                    Some(Status {
+                        host: host.clone(),
+                        service: name.clone(),
+                        up: reading.up,
+                        detail: reading.error.clone().or_else(|| reading.unit_state.clone()),
+                    })
+                })
+            })
+            .collect()
+    }
+}
+
 /// The services, shared between the checks, the agents' pushes and the routes.
 pub(crate) type SharedServices = Arc<RwLock<Services>>;
 
