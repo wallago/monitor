@@ -509,6 +509,22 @@ mod tests {
     }
 
     #[test]
+    fn statuses_leave_out_hosts_gone_quiet() {
+        let mut services = services();
+        services.record("coral", 30, vec![reading("attic", 1000, false)], 1000);
+        services.record("squid", 30, vec![reading("todo", 100, true)], 1000);
+        assert_eq!(
+            services.statuses(1000),
+            vec![Status {
+                host: "coral".to_string(),
+                service: "attic".to_string(),
+                up: false,
+                detail: Some("failed (failed)".to_string()),
+            }]
+        );
+    }
+
+    #[test]
     fn records_each_check_once_and_keeps_the_newest_state() {
         let mut services = services();
         services.record("coral", 30, vec![reading("atticd", 100, true)], 100);
