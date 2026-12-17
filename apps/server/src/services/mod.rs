@@ -279,14 +279,47 @@ pub(crate) async fn start(
     }
 }
 
+/// What a service's newest check saw, as served by `/api/services`.
+#[derive(Debug, Serialize)]
+struct Seen {
+    /// When it was checked, in seconds since the Unix epoch.
+    t: u64,
+    /// Its systemd unit, if it is checked.
+    unit: Option<String>,
+    /// The unit's state, such as `active (running)`.
+    unit_state: Option<String>,
+    /// The URL probed, if any.
+    url: Option<String>,
+    /// The probe's HTTP status.
+    http_status: Option<u16>,
+    /// How long the probe took to answer, in milliseconds.
+    latency_ms: Option<u32>,
+    /// Why it is down.
+    error: Option<String>,
+}
+
+impl From<&Reading> for Seen {
+    fn from(reading: &Reading) -> Self {
+        Self {
+            t: reading.t,
+            unit: reading.unit.clone(),
+            unit_state: reading.unit_state.clone(),
+            url: reading.url.clone(),
+            http_status: reading.http_status,
+            latency_ms: reading.latency_ms,
+            error: reading.error.clone(),
+        }
+    }
+}
+
 /// A service now, as served by `/api/services`.
 #[derive(Debug, Serialize)]
 struct ServiceState {
     /// Its name.
     name: String,
-    /// Its newest check, if any since the server started.
+    /// What its newest check saw, if any since the server started.
     #[serde(flatten)]
-    current: Option<Reading>,
+    current: Option<Seen>,
     /// What the page shows: `up`, `down`, `stale` when its host hasn't
     /// checked lately, or `unknown` before its first check since the server
     /// started.
@@ -348,7 +381,7 @@ async fn list(State(shared): State<SharedServices>) -> Json<Vec<HostState>> {
                                 Some(reading) if reading.up => "up",
                                 Some(_) => "down",
                             },
-                            current: service.current.clone(),
+                            current: service.current.as_ref().map(Seen::from),
                             recent: service
                                 .samples
                                 .iter()
@@ -522,6 +555,12 @@ mod tests {
         let list = list.unwrap_or_default();
         let attic = &list[0]["services"][0];
         assert_eq!(attic["name"], "atticd");
+        assert_eq!(
+            attic
+                .as_object()
+                .map(|fields| fields.keys().filter(|k| *k == "name").count()),
+            Some(1)
+        );
         assert_eq!(attic["status"], "down");
         assert_eq!(attic["unit_state"], "failed (failed)");
         assert_eq!(attic["uptime"], 0.5);

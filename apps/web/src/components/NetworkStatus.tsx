@@ -11,11 +11,14 @@ import {
 } from "../history";
 import { fetchNetworkState, type NetworkState } from "../network";
 import { fetchHosts, type HostSummary } from "../resources";
+import { fetchServices, type HostServices, ownServices, servicesOf } from "../services";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceList, type NetworkGroup } from "./DeviceList";
 import { NetworkSidebar } from "./NetworkSidebar";
+import { Pages } from "./Pages";
 import { PullToRefresh, RefreshContext } from "./PullToRefresh";
 import { Resources } from "./Resources";
+import { Services } from "./Services";
 
 /** How often the state is refreshed, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -25,6 +28,9 @@ const HISTORY_MS = 5 * 60_000;
 
 /** How often the machines whose resources are recorded are fetched again, in milliseconds. */
 const HOSTS_MS = 60_000;
+
+/** How often every host's services are fetched again, in milliseconds. */
+const SERVICES_MS = 30_000;
 
 /** How many round trips the average ping is taken over. */
 const PINGS = 30;
@@ -78,6 +84,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const [pings, setPings] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
+  const [services, setServices] = useState<HostServices[]>([]);
   const [network, setNetwork] = useState(() => stored(NETWORK_KEY) ?? "personal");
   // A phone starts folded: unfolded, the sidebar covers the list.
   const [open, setOpen] = useState(() => !narrow() && stored(SIDEBAR_KEY) !== "folded");
@@ -178,6 +185,29 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
     };
   }, [server, tick]);
 
+  // Every host's services, for their devices' cards and panes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` changes on a pull to refresh, to fetch again at once.
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () => {
+      fetchServices(controller.signal, server)
+        .then((next) => {
+          if (!controller.signal.aborted) {
+            setServices(next);
+          }
+        })
+        .catch(() => {
+          // Unreachable: keep the last states, which say how old they are.
+        });
+    };
+    load();
+    const timer = setInterval(load, SERVICES_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [server, tick]);
+
   const refresh = () =>
     new Promise<void>((resolve) => {
       refreshed.current?.();
@@ -206,7 +236,8 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   }
 
   const now = Date.now() / 1000;
-  const groups = toGroups(state, history, hosts);
+  const groups = toGroups(state, history, hosts, services);
+  const serverServices = ownServices(services);
   const group = groups.find((entry) => entry.id === network) ?? groups[0];
   const picked = groups
     .flatMap((entry) => entry.devices.map((device) => ({ device, network: entry.title })))
@@ -286,7 +317,25 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
             <button type="button" className="back" onClick={() => setSelected(null)}>
               ‹ Devices
             </button>
-            <Resources server={server} titled />
+            {serverServices ? (
+              <Pages
+                label="Views"
+                pages={[
+                  {
+                    id: "resources",
+                    label: "Resources",
+                    render: (active) => <Resources server={server} active={active} titled />,
+                  },
+                  {
+                    id: "services",
+                    label: "Services",
+                    render: () => <Services host={serverServices} now={now} />,
+                  },
+                ]}
+              />
+            ) : (
+              <Resources server={server} titled />
+            )}
           </article>
         ) : (
           <p className="empty">Pick a device to see its history.</p>
@@ -333,8 +382,16 @@ function recordedAs(name: string, hosts: HostSummary[]): string | null | undefin
   return host.own ? null : host.host;
 }
 
-/** The two networks of `state`, each device with its history and where its resources are. */
-function toGroups(state: NetworkState, history: History, hosts: HostSummary[]): Network[] {
+/**
+ * The two networks of `state`, each device with its history, where its
+ * resources are, and the services its machine checks.
+ */
+function toGroups(
+  state: NetworkState,
+  history: History,
+  hosts: HostSummary[],
+  services: HostServices[],
+): Network[] {
   const { personal, external } = state;
   return [
     {
@@ -355,6 +412,7 @@ function toGroups(state: NetworkState, history: History, hosts: HostSummary[]): 
           lastSeen: peer.last_handshake,
           samples: history[id] ?? [],
           resources: recordedAs(peer.name, hosts),
+          services: servicesOf(services, peer.name),
         };
       }),
     },
@@ -376,6 +434,7 @@ function toGroups(state: NetworkState, history: History, hosts: HostSummary[]): 
           lastSeen: node.last_seen,
           samples: history[id] ?? [],
           resources: recordedAs(node.name, hosts),
+          services: servicesOf(services, node.name),
         };
       }),
     },

@@ -1,4 +1,5 @@
 import { formatUptime, type Sample, uptime } from "../history";
+import { type HostServices, notUp } from "../services";
 import { Heartbeat } from "./Heartbeat";
 
 /** A device as the list and the detail pane show it. */
@@ -16,6 +17,8 @@ export interface DeviceView {
    * `?host=` takes it (null: the server's own), or undefined when none is.
    */
   resources?: string | null | undefined;
+  /** The services its machine checks, when it checks any. */
+  services?: HostServices | undefined;
 }
 
 /** A network and its devices. */
@@ -31,6 +34,20 @@ interface DeviceListProps {
   group: NetworkGroup;
   selected: string | null;
   onSelect: (id: string) => void;
+}
+
+/** How many of a machine's services are up, on its card. */
+function ServicesTag({ host }: { host: HostServices }) {
+  const down = notUp(host);
+  const total = host.services.length;
+  return (
+    <span
+      className={down > 0 ? "services-tag down" : "services-tag"}
+      title={down > 0 ? `${down} of its services not up` : "All its services are up"}
+    >
+      {total - down}/{total} services
+    </span>
+  );
 }
 
 /** How many beats each row shows. */
@@ -82,6 +99,7 @@ export function DeviceList({ group, selected, onSelect }: DeviceListProps) {
                       stats
                     </span>
                   )}
+                  {device.services && <ServicesTag host={device.services} />}
                 </span>
                 <Heartbeat samples={device.samples} count={BEATS} />
               </button>

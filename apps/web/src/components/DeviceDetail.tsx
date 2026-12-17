@@ -3,8 +3,9 @@ import { ago } from "../network";
 import { AgeChart, formatAge } from "./AgeChart";
 import type { DeviceView } from "./DeviceList";
 import { Heartbeat } from "./Heartbeat";
-import { Pages } from "./Pages";
+import { type Page, Pages } from "./Pages";
 import { Resources } from "./Resources";
+import { Services } from "./Services";
 
 /** Props of {@link DeviceDetail}. */
 interface DeviceDetailProps {
@@ -23,11 +24,27 @@ const BEATS = 60;
 
 /**
  * One device: its state now, its last checks, its uptime and how recently it
- * was seen; a swipe away, its resources, when the server records them.
+ * was seen; a swipe away, its resources and its services, when the server
+ * records them.
  */
 export function DeviceDetail({ device, network, now, server = "", onBack }: DeviceDetailProps) {
-  const { resources } = device;
+  const { resources, services } = device;
   const status = <Status device={device} now={now} />;
+  const pages: Page[] = [{ id: "status", label: "Status", render: () => status }];
+  if (resources !== undefined) {
+    pages.push({
+      id: "resources",
+      label: "Resources",
+      render: (active) => <Resources server={server} host={resources} active={active} />,
+    });
+  }
+  if (services !== undefined) {
+    pages.push({
+      id: "services",
+      label: "Services",
+      render: () => <Services host={services} now={now} />,
+    });
+  }
   return (
     <article className="detail" aria-label={device.name}>
       <button type="button" className="back" onClick={onBack}>
@@ -37,21 +54,7 @@ export function DeviceDetail({ device, network, now, server = "", onBack }: Devi
       <p className="address">
         {network} · {device.detail || "no address"}
       </p>
-      {resources === undefined ? (
-        status
-      ) : (
-        <Pages
-          label="Views"
-          pages={[
-            { id: "status", label: "Status", render: () => status },
-            {
-              id: "resources",
-              label: "Resources",
-              render: (active) => <Resources server={server} host={resources} active={active} />,
-            },
-          ]}
-        />
-      )}
+      {pages.length === 1 ? status : <Pages label="Views" pages={pages} />}
     </article>
   );
 }
