@@ -109,15 +109,17 @@
                           enable = true;
                           firewallInterfaces = [ "wg0" ];
                           readPower = true;
-                          settings.supabase = {
-                            url = "https://example.supabase.co";
-                            key_file = "/run/secrets/monitor-supabase-key";
-                          };
-                          settings.services.checks.attic.unit = "atticd.service";
-                          settings.ntfy = {
-                            url = "http://10.100.0.5:5507";
-                            topic = "monitor";
-                            token_file = "/run/secrets/monitor-ntfy-token";
+                          settings = {
+                            supabase = {
+                              url = "https://example.supabase.co";
+                              key_file = "/run/secrets/monitor-supabase-key";
+                            };
+                            services.checks.attic.unit = "atticd.service";
+                            ntfy = {
+                              url = "http://10.100.0.5:5507";
+                              topic = "monitor";
+                              token_file = "/run/secrets/monitor-ntfy-token";
+                            };
                           };
                         };
                       }
