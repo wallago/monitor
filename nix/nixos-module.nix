@@ -15,10 +15,14 @@ let
   # Where the service finds it: systemd reads the file as root and hands it
   # to the service, which runs as a dynamic user and couldn't read it itself.
   supabaseCredential = "/run/credentials/monitor.service/supabase-key";
+  # `settings.ntfy.token_file`, handed over the same way.
+  ntfyTokenFile = cfg.settings.ntfy.token_file or null;
+  ntfyCredential = "/run/credentials/monitor.service/ntfy-token";
   configFile = settingsFormat.generate "monitor.toml" (
-    lib.recursiveUpdate cfg.settings (
-      lib.optionalAttrs (supabaseKeyFile != null) { supabase.key_file = supabaseCredential; }
-    )
+    lib.foldl' lib.recursiveUpdate cfg.settings [
+      (lib.optionalAttrs (supabaseKeyFile != null) { supabase.key_file = supabaseCredential; })
+      (lib.optionalAttrs (ntfyTokenFile != null) { ntfy.token_file = ntfyCredential; })
+    ]
   );
   headscale = config.services.headscale;
   inherit (cfg) agent;
@@ -82,13 +86,18 @@ in
             url = "https://<ref>.supabase.co";
             key_file = config.sops.secrets.monitor-supabase-key.path;
           };
+          ntfy = {
+            url = "https://ntfy.example.com";
+            topic = "monitor";
+            token_file = config.sops.secrets.monitor-ntfy-token.path;
+          };
         }
       '';
       description = ''
         Written to the server's `config.toml`; see `apps/server/config.example.toml`.
         Every key is optional: an omitted one keeps the built-in default.
-        `supabase.key_file` is handed to the service as a systemd credential,
-        so it can stay readable by root only.
+        `supabase.key_file` and `ntfy.token_file` are handed to the service as
+        systemd credentials, so they can stay readable by root only.
       '';
     };
 
@@ -209,6 +218,10 @@ in
           assertion = !(cfg.settings ? supabase) || (cfg.settings.supabase ? url && supabaseKeyFile != null);
           message = "services.monitor.settings.supabase needs both `url` and `key_file`.";
         }
+        {
+          assertion = !(cfg.settings ? ntfy) || (cfg.settings.ntfy ? url && cfg.settings.ntfy ? topic);
+          message = "services.monitor.settings.ntfy needs both `url` and `topic`.";
+        }
       ];
 
       networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
@@ -229,7 +242,9 @@ in
             ]
             ++ verbosity
           );
-          LoadCredential = lib.optional (supabaseKeyFile != null) "supabase-key:${toString supabaseKeyFile}";
+          LoadCredential =
+            lib.optional (supabaseKeyFile != null) "supabase-key:${toString supabaseKeyFile}"
+            ++ lib.optional (ntfyTokenFile != null) "ntfy-token:${toString ntfyTokenFile}";
           # `wg show` reads the interface over netlink, which needs CAP_NET_ADMIN.
           AmbientCapabilities = [ "CAP_NET_ADMIN" ];
           CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];

@@ -71,6 +71,22 @@ url  = "http://127.0.0.1:5504/"
 [services.checks.headscale]
 unit = "headscale.service"
 
+# Optional: alerts to an ntfy topic when a service goes down or an agent stops
+# reporting, and again once it recovers. Only changes are sent, after they
+# hold `confirm` looks in a row; a host gone quiet sends one alert, not one
+# per service.
+[ntfy]
+url   = "https://ntfy.sh"
+topic = "monitor"
+# File holding an access token (`tk_...`) that may write to the topic, e.g. a
+# sops-nix secret. Without it, the token is read from $MONITOR_NTFY_TOKEN, and
+# with neither, alerts go out without one. Never commit the token.
+token_file = "/run/credentials/monitor.service/ntfy-token"
+# Page opened when an alert is tapped.
+click         = "https://monitor.example.com"
+interval_secs = 30
+confirm       = 2
+
 # Agent mode, on another host: send this machine's resources and service
 # checks to the server above and run nothing else. Leave it out on the
 # server itself.

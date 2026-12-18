@@ -90,9 +90,10 @@
           checks = {
             build = inputs.self.packages.${system}.monitor-debug;
             # The systemd unit the NixOS module writes, for a host that enables it
-            # with Headscale next to it, saves its history to Supabase, reads power
-            # and checks a service.
-            # The unit loads the key as a credential and the config points there.
+            # with Headscale next to it, saves its history to Supabase, reads power,
+            # checks a service and sends alerts to ntfy.
+            # The unit loads the key and the ntfy token as credentials and the
+            # config points there.
             nixos-module =
               let
                 unit =
@@ -108,11 +109,18 @@
                           enable = true;
                           firewallInterfaces = [ "wg0" ];
                           readPower = true;
-                          settings.supabase = {
-                            url = "https://example.supabase.co";
-                            key_file = "/run/secrets/monitor-supabase-key";
+                          settings = {
+                            supabase = {
+                              url = "https://example.supabase.co";
+                              key_file = "/run/secrets/monitor-supabase-key";
+                            };
+                            services.checks.attic.unit = "atticd.service";
+                            ntfy = {
+                              url = "http://10.100.0.5:5507";
+                              topic = "monitor";
+                              token_file = "/run/secrets/monitor-ntfy-token";
+                            };
                           };
-                          settings.services.checks.attic.unit = "atticd.service";
                         };
                       }
                     ];
@@ -122,6 +130,8 @@
                 grep -q 'LoadCredential=supabase-key:/run/secrets/monitor-supabase-key' ${unit}/monitor.service
                 config=$(grep -o '/nix/store/[^ ]*-monitor.toml' ${unit}/monitor.service)
                 grep -q 'key_file = "/run/credentials/monitor.service/supabase-key"' "$config"
+                grep -q 'LoadCredential=ntfy-token:/run/secrets/monitor-ntfy-token' ${unit}/monitor.service
+                grep -q 'token_file = "/run/credentials/monitor.service/ntfy-token"' "$config"
                 grep -q 'SupplementaryGroups=monitor-power' ${unit}/monitor.service
                 grep -q 'unit = "atticd.service"' "$config"
                 grep -q 'systemctl = "/nix/store/.*/bin/systemctl"' "$config"

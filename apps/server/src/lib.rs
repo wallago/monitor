@@ -2,6 +2,8 @@
 
 /// Agent mode: sends this machine's resources to a server elsewhere.
 pub(crate) mod agent;
+/// Alerts sent to ntfy when a service goes down or an agent goes quiet.
+pub(crate) mod alerts;
 /// Main application.
 pub mod app;
 /// Command-line arguments parser.
@@ -63,6 +65,17 @@ pub async fn run(args: &Args) -> Result<()> {
     let resources = resources::SharedStore::default();
     let services = services::SharedServices::default();
 
+    let alerts = {
+        let (ntfy, resources, services) =
+            (config.ntfy.as_ref(), resources.clone(), services.clone());
+        async move {
+            match ntfy {
+                Some(ntfy) => alerts::start(ntfy, resources, services).await,
+                None => alerts::disabled().await,
+            }
+        }
+    };
+
     // Runs until Ctrl-C or until any component stops.
     tokio::select! {
         result = tokio::signal::ctrl_c() => {
@@ -76,6 +89,10 @@ pub async fn run(args: &Args) -> Result<()> {
         },
         result = resources::start(&config.resources, store.clone(), resources) => {
             tracing::info!("Resource sampling stopped: {:?}", result);
+        },
+        result = alerts => {
+            tracing::info!("Alerts stopped: {:?}", result);
+            result?;
         },
         result = services::start(&config.services, &config.resources, store, services) => {
             tracing::info!("Service checks stopped: {:?}", result);
