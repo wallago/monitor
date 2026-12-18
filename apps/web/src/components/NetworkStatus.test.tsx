@@ -169,6 +169,9 @@ test("shows the server's own resources from its ping card", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /Server ping/ }));
   const detail = screen.getByRole("article", { name: "Server" });
   expect(await within(detail).findByRole("heading", { name: "coral" })).toBeDefined();
+  // The name sits above the views, not in the tabs' row.
+  const heading = within(detail).getByRole("heading", { name: "coral" });
+  expect(heading.parentElement).toBe(detail);
 });
 
 test("shows the picked device's state and history", async () => {
