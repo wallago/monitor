@@ -32,8 +32,6 @@ interface ResourcesProps {
   host?: string | null;
   /** Whether the page is on screen; it only polls while it is. */
   active?: boolean;
-  /** Puts the machine's name above its values, where nothing else names it. */
-  titled?: boolean;
 }
 
 /** What each range button says. */
@@ -67,12 +65,7 @@ const rate = (value: number) => `${formatBytes(value)}/s`;
  * One machine's CPU, GPU, memory, power, temperatures, disks and network,
  * live and over time: the server's own, or a host whose agent reports to it.
  */
-export function Resources({
-  server = "",
-  host = null,
-  active = true,
-  titled = false,
-}: ResourcesProps) {
+export function Resources({ server = "", host = null, active = true }: ResourcesProps) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [range, setRange] = useState<Range>("live");
@@ -161,7 +154,6 @@ export function Resources({
     <div className="resources">
       <div className="resource-title">
         <div className="grow">
-          {titled && <h2 className="detail-title">{live.host}</h2>}
           <p className="address">
             {live.online ? (
               live.uptime_secs === null ? (
