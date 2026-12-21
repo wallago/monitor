@@ -12,6 +12,8 @@ pub(crate) mod agent;
 pub(crate) mod headscale;
 /// Background checks and uptime history settings.
 pub(crate) mod history;
+/// ntfy alerts settings.
+pub(crate) mod ntfy;
 /// System resources settings.
 pub(crate) mod resources;
 /// Server settings.
@@ -46,6 +48,9 @@ pub(crate) struct Config {
     /// Agent mode: send this machine's resources to a server elsewhere, and
     /// run nothing else.
     pub(crate) agent: Option<agent::AgentConfig>,
+    /// ntfy topic alerts go to when a service goes down or an agent stops
+    /// reporting; none sends no alerts.
+    pub(crate) ntfy: Option<ntfy::NtfyConfig>,
 }
 
 impl Config {

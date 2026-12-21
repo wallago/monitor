@@ -500,6 +500,35 @@ impl Hosts {
     }
 }
 
+/// Whether an agent is still reporting, as the alerts see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AgentStatus {
+    /// Machine name.
+    pub(crate) host: String,
+    /// Whether it reported within three of its pushes.
+    pub(crate) online: bool,
+    /// When it last reported, in seconds since the Unix epoch.
+    pub(crate) last_seen: u64,
+}
+
+impl Hosts {
+    /// Every agent heard from at least once; one never heard from since the
+    /// server started, with no saved history, is left out.
+    pub(crate) fn agents(&self, now: u64) -> Vec<AgentStatus> {
+        self.stores
+            .values()
+            .filter(|store| store.host != self.own)
+            .filter_map(|store| {
+                Some(AgentStatus {
+                    host: store.host.clone(),
+                    online: store.online(now),
+                    last_seen: store.last_seen?,
+                })
+            })
+            .collect()
+    }
+}
+
 /// The stores, shared between the sampler, the agents' pushes and the routes.
 pub(crate) type SharedStore = Arc<RwLock<Hosts>>;
 
@@ -1225,6 +1254,33 @@ mod tests {
             store.live.front().map(|sample| sample.t),
             Some(2000 - LIVE_SECS)
         );
+    }
+
+    #[test]
+    fn agents_are_listed_once_heard_from() {
+        let mut hosts = Hosts {
+            own: "coral".to_string(),
+            ..Hosts::default()
+        };
+        let mut coral = Store::named("coral");
+        coral.last_seen = Some(1000);
+        let mut squid = Store::named("squid");
+        squid.push_secs = Some(15);
+        squid.last_seen = Some(1000);
+        hosts.stores.insert("coral".to_string(), coral);
+        hosts.stores.insert("squid".to_string(), squid);
+        hosts
+            .stores
+            .insert("krill".to_string(), Store::named("krill"));
+        assert_eq!(
+            hosts.agents(1010),
+            vec![AgentStatus {
+                host: "squid".to_string(),
+                online: true,
+                last_seen: 1000,
+            }]
+        );
+        assert_eq!(hosts.agents(2000).first().map(|a| a.online), Some(false));
     }
 
     /// Stores saving to `db`, with coral as this machine, nothing sampled yet.
