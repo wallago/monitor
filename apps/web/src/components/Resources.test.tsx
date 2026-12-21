@@ -60,9 +60,8 @@ function answering(body: unknown) {
 
 test("shows the machine's latest values", async () => {
   vi.stubGlobal("fetch", answering(state));
-  render(<Resources titled />);
-  expect(await screen.findByRole("heading", { name: "coral" })).toBeDefined();
-  expect(screen.getByText("up 12 d 4 h")).toBeDefined();
+  render(<Resources />);
+  expect(await screen.findByText("up 12 d 4 h")).toBeDefined();
   expect(screen.getAllByText("14%").length).toBeGreaterThan(0);
   expect(screen.getByText("6.5 GB / 16 GB")).toBeDefined();
   expect(screen.getByText("9.2 W")).toBeDefined();

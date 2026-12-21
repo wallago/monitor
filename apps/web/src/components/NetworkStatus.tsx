@@ -245,6 +245,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const ping = pings[pings.length - 1];
   const average = pings.reduce((sum, value) => sum + value, 0) / Math.max(1, pings.length);
   const serverPicked = selected === SERVER;
+  const serverName = hosts.find((summary) => summary.own)?.host ?? "Server";
 
   const pickNetwork = (id: string) => {
     setNetwork(id);
@@ -317,6 +318,8 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
             <button type="button" className="back" onClick={() => setSelected(null)}>
               ‹ Devices
             </button>
+            <h2 className="detail-title">{serverName}</h2>
+            <p className="address">Server · {server || window.location.host}</p>
             {serverServices ? (
               <Pages
                 label="Views"
@@ -324,7 +327,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
                   {
                     id: "resources",
                     label: "Resources",
-                    render: (active) => <Resources server={server} active={active} titled />,
+                    render: (active) => <Resources server={server} active={active} />,
                   },
                   {
                     id: "services",
@@ -334,7 +337,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
                 ]}
               />
             ) : (
-              <Resources server={server} titled />
+              <Resources server={server} />
             )}
           </article>
         ) : (
