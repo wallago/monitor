@@ -273,3 +273,24 @@ test("shows a device's services and tags its card", async () => {
   fireEvent.click(screen.getByRole("tab", { name: "Services" }));
   expect(screen.getByText("`syncthing.service` is failed (failed)")).toBeDefined();
 });
+
+test("tags the server ping card with the server's own services", async () => {
+  const services: HostServices[] = [
+    {
+      host: "coral",
+      own: true,
+      fresh: true,
+      last_seen: now,
+      interval_secs: 30,
+      services: [
+        { name: "attic", status: "up", recent: [], uptime: 1 },
+        { name: "nginx", status: "down", recent: [], uptime: 0 },
+      ],
+    },
+  ];
+  serve(state, {}, [], undefined, services);
+  render(<NetworkStatus />);
+
+  const card = await screen.findByRole("button", { name: /Server ping/ });
+  await waitFor(() => expect(card.textContent).toContain("1/2 services"));
+});

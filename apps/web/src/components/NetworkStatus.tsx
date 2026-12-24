@@ -19,6 +19,7 @@ import { Pages } from "./Pages";
 import { PullToRefresh, RefreshContext } from "./PullToRefresh";
 import { Resources } from "./Resources";
 import { Services } from "./Services";
+import { ServicesTag } from "./ServicesTag";
 
 /** How often the state is refreshed, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -292,7 +293,10 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
           aria-pressed={serverPicked}
           onClick={() => setSelected(SERVER)}
         >
-          <span className="label">Server ping</span>
+          <span className="label">
+            Server ping
+            {serverServices && <ServicesTag host={serverServices} />}
+          </span>
           <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
           <span className="muted">avg {Math.round(average)} ms</span>
         </button>
