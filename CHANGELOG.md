@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.7 - 2026-12-28
+
+### 🚀 Features
+
+- *(web)* Show the server's own services count on its ping card  by @wallago in [#32](https://github.com/wallago/monitor/pull/32)
+- *(server)* Send alerts to ntfy  by @wallago in [#29](https://github.com/wallago/monitor/pull/29)
+
+### 🐛 Bug Fixes
+
+- *(web)* Put the server's name above its tabs, like a device's  by @wallago in [#30](https://github.com/wallago/monitor/pull/30)
+
+
+**Full Changelog**: https://github.com/wallago/monitor/compare/v0.1.6...v0.1.7
+
 ## 0.1.6 - 2026-12-17
 
 ### 🚀 Features
