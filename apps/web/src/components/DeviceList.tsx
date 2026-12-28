@@ -1,6 +1,7 @@
 import { formatUptime, type Sample, uptime } from "../history";
-import { type HostServices, notUp } from "../services";
+import type { HostServices } from "../services";
 import { Heartbeat } from "./Heartbeat";
+import { ServicesTag } from "./ServicesTag";
 
 /** A device as the list and the detail pane show it. */
 export interface DeviceView {
@@ -34,20 +35,6 @@ interface DeviceListProps {
   group: NetworkGroup;
   selected: string | null;
   onSelect: (id: string) => void;
-}
-
-/** How many of a machine's services are up, on its card. */
-function ServicesTag({ host }: { host: HostServices }) {
-  const down = notUp(host);
-  const total = host.services.length;
-  return (
-    <span
-      className={down > 0 ? "services-tag down" : "services-tag"}
-      title={down > 0 ? `${down} of its services not up` : "All its services are up"}
-    >
-      {total - down}/{total} services
-    </span>
-  );
 }
 
 /** How many beats each row shows. */

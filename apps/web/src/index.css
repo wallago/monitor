@@ -337,7 +337,11 @@ code {
 }
 
 .server-ping .label {
+  display: inline-flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -463,7 +467,8 @@ button.device.selected {
   color: var(--accent);
 }
 
-.recorded + .services-tag {
+.recorded + .services-tag,
+.server-ping .services-tag {
   margin-left: 0;
 }
 
