@@ -18,6 +18,13 @@
         let
           overlays = [
             (import inputs.rust-overlay)
+            # Its issue520 test expects cargo's pre-1.100 build-dir layout. Drop this
+            # once nixos-unstable has the skip: https://github.com/NixOS/nixpkgs/issues/607195
+            (_: prev: {
+              cargo-llvm-cov = prev.cargo-llvm-cov.overrideAttrs (old: {
+                checkFlags = old.checkFlags ++ [ "--skip=issue520" ];
+              });
+            })
           ];
           pkgs = import inputs.nixpkgs {
             inherit system overlays;
