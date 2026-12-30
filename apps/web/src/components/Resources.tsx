@@ -32,6 +32,7 @@ interface ResourcesProps {
   host?: string | null;
   /** Whether the page is on screen; it only polls while it is. */
   active?: boolean;
+  networkOnly?: boolean;
 }
 
 /** What each range button says. */
@@ -65,7 +66,12 @@ const rate = (value: number) => `${formatBytes(value)}/s`;
  * One machine's CPU, GPU, memory, power, temperatures, disks and network,
  * live and over time: the server's own, or a host whose agent reports to it.
  */
-export function Resources({ server = "", host = null, active = true }: ResourcesProps) {
+export function Resources({
+  server = "",
+  host = null,
+  active = true,
+  networkOnly = false,
+}: ResourcesProps) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [range, setRange] = useState<Range>("live");
@@ -132,7 +138,7 @@ export function Resources({ server = "", host = null, active = true }: Resources
     color,
     points: points(key),
   });
-  const power = points("package_w");
+
   const step = { live: live.interval_secs, "1h": 60, "24h": 60, "7d": 3600, "30d": 3600 }[range];
   const now = Date.now() / 1000;
   const span: [number, number] = [now - RANGE_SECS[range], now];
@@ -140,6 +146,59 @@ export function Resources({ server = "", host = null, active = true }: Resources
   // without samples in the live view.
   const gap = range === "live" ? Math.max(60, 3 * live.interval_secs) : 1.5 * step;
   const chart = { gap, span };
+  const ranges = (
+    <fieldset className="range">
+      <legend className="sr-only">Time range</legend>
+      {RANGES.map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={range === option}
+          onClick={() => {
+            if (range !== option) {
+              setBuckets([]);
+              setRange(option);
+            }
+          }}
+        >
+          {RANGE_LABELS[option]}
+        </button>
+      ))}
+    </fieldset>
+  );
+  const networkChart = (
+    <ResourceChart
+      title="Network"
+      {...chart}
+      format={rate}
+      series={[line("in", "var(--accent)", "net_rx_bps"), line("out", "var(--info)", "net_tx_bps")]}
+    />
+  );
+  if (networkOnly) {
+    const show = (value: number | null | undefined) =>
+      live.online && value != null && !error ? rate(value) : "—";
+    return (
+      <>
+        <div className="traffic-title">Network usage · {live.host}</div>
+        {ranges}
+        <div className="rates">
+          <div>
+            ↓ Download<strong>{show(latest?.net_rx_bps)}</strong>
+          </div>
+          <div>
+            ↑ Upload<strong>{show(latest?.net_tx_bps)}</strong>
+          </div>
+        </div>
+        {(!live.online || error) && (
+          <p role="status" className="status error">
+            {error ?? "Host offline"}
+          </p>
+        )}
+        {networkChart}
+      </>
+    );
+  }
+  const power = points("package_w");
   const known = power.flatMap((point) => (point.v === null ? [] : [point.v]));
   const peak = Math.max(0, ...power.map((point) => point.peak ?? point.v ?? 0));
   const powerNote =
@@ -170,19 +229,7 @@ export function Resources({ server = "", host = null, active = true }: Resources
             )}
           </p>
         </div>
-        <fieldset className="range">
-          <legend className="sr-only">Time range</legend>
-          {RANGES.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={range === option}
-              onClick={() => setRange(option)}
-            >
-              {RANGE_LABELS[option]}
-            </button>
-          ))}
-        </fieldset>
+        {ranges}
       </div>
       {error && (
         <p role="status" className="status error">
@@ -228,15 +275,7 @@ export function Resources({ server = "", host = null, active = true }: Resources
             line("NVMe", "var(--info)", "nvme_temp_c"),
           ]}
         />
-        <ResourceChart
-          title="Network"
-          {...chart}
-          format={rate}
-          series={[
-            line("in", "var(--accent)", "net_rx_bps"),
-            line("out", "var(--info)", "net_tx_bps"),
-          ]}
-        />
+        {networkChart}
         <Disks live={live} />
       </div>
     </div>

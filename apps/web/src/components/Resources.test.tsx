@@ -110,3 +110,14 @@ test("shows the host it is given", async () => {
     expect.anything(),
   );
 });
+
+test("overview displays server receive and send rates in bytes per second", async () => {
+  vi.stubGlobal(
+    "fetch",
+    answering({ ...state, latest: { ...latest, net_rx_bps: 2500000, net_tx_bps: 8000 } }),
+  );
+  render(<Resources networkOnly />);
+  expect(await screen.findByText("2.5 MB/s")).toBeDefined();
+  expect(screen.getByText("8 kB/s")).toBeDefined();
+  expect(screen.queryByText("CPU and GPU")).toBeNull();
+});

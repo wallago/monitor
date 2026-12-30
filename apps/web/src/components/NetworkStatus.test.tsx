@@ -294,3 +294,26 @@ test("tags the server ping card with the server's own services", async () => {
   const card = await screen.findByRole("button", { name: /Server ping/ });
   await waitFor(() => expect(card.textContent).toContain("1/2 services"));
 });
+
+test("mobile navigation filters devices, opens details and remembers the network", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  serve(state, {}, hosts, { ...squidLive, host: "coral" });
+  render(<NetworkStatus settings={<p>Server address</p>} />);
+  expect(await screen.findByText("Network usage · coral")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+  fireEvent.click(screen.getByRole("button", { name: "Offline" }));
+  expect(screen.queryByRole("button", { name: /squid/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /sponge/ }));
+  expect(screen.getByRole("article", { name: "sponge" })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(screen.getByText("Server address")).toBeDefined();
+  fireEvent.change(screen.getByRole("combobox", { name: "Network" }), {
+    target: { value: "external" },
+  });
+  expect(localStorage.getItem("monitor.network")).toBe("external");
+  expect(screen.getByText(/permission denied/)).toBeDefined();
+});

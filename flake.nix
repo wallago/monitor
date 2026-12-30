@@ -296,7 +296,7 @@
                 ++ ciTools;
                 # zipalign and apksigner.
                 shellHook = ''
-                  export PATH="${sdk}/build-tools/${buildTools}:$PATH"
+                  export PATH="${sdk}/platform-tools:${sdk}/build-tools/${buildTools}:$PATH"
                 '';
               };
           };
