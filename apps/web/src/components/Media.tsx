@@ -73,21 +73,20 @@ export function Media({ hosts, server, now, checksState }: Props) {
           </span>
         </div>
       </div>
-      <div className="m-list media-checks" key={host.host}>
+      <h2>Apps</h2>
+      <div className="media-checks" key={host.host}>
         {services.map((s) => {
           const status = fresh ? s.status : "stale";
           return (
             <details key={s.name}>
               <summary>
-                <span className="grow">
-                  {s.name}
-                  <small>{s.t == null ? "Awaiting check" : ago(s.t, now)}</small>
-                </span>
+                <span className="app-name">{s.name}</span>
                 <span className={status === "up" ? "m-ok" : "m-warn"}>
                   {{ up: "Up", down: "Down", stale: "No report", unknown: "Waiting" }[status]}
                 </span>
               </summary>
               <div className="media-history">
+                <p>{s.t == null ? "Awaiting check" : `Checked ${ago(s.t, now)}`}</p>
                 <Heartbeat samples={s.recent} count={30} />
                 <p>
                   {s.uptime === null
@@ -101,10 +100,12 @@ export function Media({ hosts, server, now, checksState }: Props) {
           );
         })}
       </div>
-      <h2>Host traffic</h2>
-      <div className="m-hero">
-        <Resources key={host.host} server={server} host={host.own ? null : host.host} networkOnly />
-      </div>
+      <Resources
+        key={host.host}
+        server={server}
+        host={host.own ? null : host.host}
+        summary="media"
+      />
     </section>
   );
 }

@@ -343,19 +343,57 @@
   letter-spacing: -1px;
 }
 .media-checks {
-  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
 }
-.media-checks details + details {
-  border-top: 1px solid var(--accent-bis);
+.media-checks details {
+  border: 1px solid var(--accent-bis);
+  background: var(--panel);
+  border-radius: 15px;
+}
+.media-checks details[open] {
+  grid-column: 1 / -1;
 }
 .media-checks summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 12px;
+  gap: 4px 8px;
   list-style: none;
-  padding: 14px 16px;
+  padding: 13px;
   cursor: pointer;
   font-weight: 600;
+}
+.media-checks .app-name {
+  grid-column: 1 / -1;
+}
+.media-checks summary span:last-child {
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.media-checks summary span:last-child::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.media-drive strong {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+}
+.media-drive .bar {
+  margin: 12px 0;
+  height: 10px;
+  border-radius: 8px;
+}
+.media-drive .muted {
+  font-size: 12px;
 }
 .media-checks summary::-webkit-details-marker {
   display: none;
@@ -371,12 +409,6 @@
 .media-checks details[open] summary::after {
   transform: rotate(135deg);
 }
-.media-checks small {
-  display: block;
-  color: var(--muted);
-  font-weight: 400;
-  margin-top: 3px;
-}
 .media-history {
   padding: 0 16px 14px;
   color: var(--muted);
@@ -386,5 +418,6 @@
   margin: 6px 0 0;
 }
 .media-history .heartbeat {
+  margin-top: 10px;
   height: 18px;
 }

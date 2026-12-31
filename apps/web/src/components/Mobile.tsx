@@ -154,7 +154,7 @@ export function Mobile({
           {overview && (
             <>
               <div className="m-hero">
-                <Resources server={server} networkOnly />
+                <Resources server={server} summary="network" />
                 <div className="m-stats">
                   <button type="button" onClick={() => select("server")}>
                     <strong>{ping === undefined ? "—" : `${Math.round(average)} ms`}</strong>Avg

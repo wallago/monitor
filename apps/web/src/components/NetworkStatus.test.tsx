@@ -349,7 +349,11 @@ test("Media filters checks on the active network and requests the chosen host's 
   ]);
   render(<NetworkStatus />);
   fireEvent.click(await screen.findByRole("button", { name: "Media" }));
-  expect(await screen.findByText("Jellyfin")).toBeDefined();
+  const app = await screen.findByText("Jellyfin");
+  expect(screen.getByRole("heading", { name: "Apps" })).toBeDefined();
+  fireEvent.click(app);
+  expect(app.closest("details")?.open).toBe(true);
+  expect(await screen.findByText("No mounts reported.")).toBeDefined();
   expect(screen.queryByText("Atuin")).toBeNull();
   fireEvent.change(screen.getByLabelText("Media host"), { target: { value: "Squid" } });
   expect(screen.getByText("No report")).toBeDefined();

@@ -32,7 +32,8 @@ interface ResourcesProps {
   host?: string | null;
   /** Whether the page is on screen; it only polls while it is. */
   active?: boolean;
-  networkOnly?: boolean;
+  /** Compact chart, optionally with the media host's drive usage. */
+  summary?: "network" | "media";
 }
 
 /** What each range button says. */
@@ -66,12 +67,7 @@ const rate = (value: number) => `${formatBytes(value)}/s`;
  * One machine's CPU, GPU, memory, power, temperatures, disks and network,
  * live and over time: the server's own, or a host whose agent reports to it.
  */
-export function Resources({
-  server = "",
-  host = null,
-  active = true,
-  networkOnly = false,
-}: ResourcesProps) {
+export function Resources({ server = "", host = null, active = true, summary }: ResourcesProps) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [range, setRange] = useState<Range>("live");
@@ -174,10 +170,10 @@ export function Resources({
       series={[line("in", "var(--accent)", "net_rx_bps"), line("out", "var(--info)", "net_tx_bps")]}
     />
   );
-  if (networkOnly) {
+  if (summary) {
     const show = (value: number | null | undefined) =>
       live.online && value != null && !error ? rate(value) : "—";
-    return (
+    const traffic = (
       <>
         <div className="traffic-title">Network usage · {live.host}</div>
         {ranges}
@@ -195,6 +191,14 @@ export function Resources({
           </p>
         )}
         {networkChart}
+      </>
+    );
+    if (summary === "network") return traffic;
+    return (
+      <>
+        <Drive live={live} stale={!!error || !live.online} />
+        <h2>Host traffic</h2>
+        <div className="m-hero">{traffic}</div>
       </>
     );
   }
@@ -374,6 +378,64 @@ function Disks({ live }: DisksProps) {
           read {rate(latest.disk_read_bps)} · write {rate(latest.disk_write_bps)}
         </p>
       )}
+    </section>
+  );
+}
+
+/** Keep the selected path visible if the drive disappears between reports. */
+function Drive({ live, stale }: { live: LiveState; stale: boolean }) {
+  const [path, setPath] = useState(
+    () => live.mounts.find((m) => m.path === "/data")?.path ?? live.mounts[0]?.path ?? "",
+  );
+  const selected =
+    path || live.mounts.find((m) => m.path === "/data")?.path || live.mounts[0]?.path;
+  const mount = live.mounts.find((m) => m.path === selected);
+  const percent =
+    mount && mount.total > 0 ? Math.min(100, Math.max(0, (100 * mount.used) / mount.total)) : 0;
+  return (
+    <section aria-label="Drive">
+      <div className="m-row media-heading">
+        <h2 className="grow">Drive</h2>
+        {live.mounts.length > 1 || (!mount && selected) ? (
+          <select
+            aria-label="Drive path"
+            value={selected}
+            onChange={(e) => setPath(e.target.value)}
+          >
+            {!mount && <option>{selected}</option>}
+            {live.mounts.map((m) => (
+              <option key={m.path}>{m.path}</option>
+            ))}
+          </select>
+        ) : (
+          <strong>{selected}</strong>
+        )}
+      </div>
+      <div className="m-hero media-drive">
+        {stale ? (
+          <span className="m-warn">Drive status unavailable</span>
+        ) : !mount || mount.total <= 0 ? (
+          <span className="muted">
+            {selected ? `No capacity reported for ${selected}` : "No mounts reported."}
+          </span>
+        ) : (
+          <>
+            <div className="m-row">
+              <strong className="grow">
+                {formatBytes(Math.max(0, mount.total - mount.used))} free
+              </strong>
+              <span className="muted">of {formatBytes(mount.total)}</span>
+            </div>
+            <span className={`bar ${level(percent, 80, 90)}`}>
+              <i style={{ width: `${percent}%` }} />
+            </span>
+            <div className="m-row muted">
+              <span className="grow">{formatBytes(mount.used)} used</span>
+              {Math.round(percent)}% used
+            </div>
+          </>
+        )}
+      </div>
     </section>
   );
 }
