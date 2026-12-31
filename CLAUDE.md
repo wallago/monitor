@@ -40,6 +40,11 @@ after the repo-wide checks.
   tokens; `/api/services` serves every host's states with their recent
   checks, `/api/services/history` one service's day, and `service_checks`
   in Supabase keeps them across restarts.
+- `src/media/`: the media stack on an agent's machine (`[media]`). The agent
+  asks Jellyfin, Radarr, Sonarr, Seerr and qBittorrent (`read.rs`), whose API
+  keys stay there, and sends a summary through `POST /api/media/push`; the
+  server keeps the newest one in memory. `GET /api/media` needs the key whose
+  SHA-256 is `[media] access`, and serves nothing without one.
 - `src/alerts.rs`: `[ntfy]`, alerts to an ntfy topic when a service goes down
   or an agent stops reporting, and once it recovers. It looks at the services'
   and agents' states on a timer and sends a change only once it has held
@@ -70,6 +75,8 @@ after the repo-wide checks.
   against the WebWorker lib. A new worker takes over once every tab of the
   old build is closed.
 - `src/register-sw.ts`: registers the worker, in production builds only.
+- `src/media.ts`, `src/components/Media.tsx`: the Media page, in the sidebar once
+  an agent reports a media stack. Its access key is saved on the device.
 - `src/server.ts`: the server's address, saved on the device. Empty means the
   page's own origin; the Tauri app has none, so it asks for one first, and the
   server allows the app's origins through CORS (`apps/server/src/server/`).

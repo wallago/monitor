@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderValue, Method, StatusCode},
+    http::{HeaderValue, Method, StatusCode, header::AUTHORIZATION},
     routing::get,
     serve,
 };
@@ -14,7 +14,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::{
     config::Config,
     history::{History, SharedHistory},
-    network,
+    media, network,
     prelude::*,
     resources, services,
 };
@@ -30,6 +30,8 @@ struct AppState {
     resources: resources::SharedStore,
     /// What the service checks gathered.
     services: services::SharedServices,
+    /// What the agents sent of their media stacks.
+    media: media::SharedMedia,
 }
 
 /// Liveness probe: answers as long as the server is up.
@@ -63,6 +65,8 @@ fn cors() -> CorsLayer {
             NATIVE_APP_ORIGINS.map(HeaderValue::from_static),
         ))
         .allow_methods([Method::GET])
+        // The media page's key.
+        .allow_headers([AUTHORIZATION])
 }
 
 /// Global server routes.
@@ -73,6 +77,7 @@ fn routes(state: AppState) -> Router {
         .route("/api/history", get(history))
         .merge(resources::routes(state.resources.clone()))
         .merge(services::routes(state.services.clone()))
+        .merge(media::routes(state.media.clone()))
         .layer(cors())
         .with_state(state)
 }
@@ -83,6 +88,7 @@ pub(super) async fn start(
     history: SharedHistory,
     resources: resources::SharedStore,
     services: services::SharedServices,
+    media: media::SharedMedia,
 ) -> Result<()> {
     let (address, port) = (&config.server.address, config.server.port);
     let listener = tokio::net::TcpListener::bind(format!("{address}:{port}")).await?;
@@ -92,6 +98,7 @@ pub(super) async fn start(
         history,
         resources,
         services,
+        media,
     });
     Ok(serve(listener, routes).await?)
 }
@@ -103,6 +110,7 @@ mod tests {
     /// The handlers' state for `config`, with no history yet.
     fn app_state(config: Config) -> AppState {
         AppState {
+            media: media::Store::new(&config),
             config: Arc::new(config),
             history: SharedHistory::default(),
             resources: resources::SharedStore::default(),
@@ -137,6 +145,29 @@ mod tests {
             allowed_origin(origin).await,
             HeaderValue::from_str(origin).ok()
         );
+    }
+
+    #[tokio::test]
+    async fn the_native_app_may_send_the_media_key() {
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::options("/api/media")
+            .header("origin", "tauri://localhost")
+            .header("access-control-request-method", "GET")
+            .header("access-control-request-headers", "authorization")
+            .body(axum::body::Body::empty())
+            .unwrap_or_default();
+        let allowed = routes(app_state(Config::default()))
+            .oneshot(request)
+            .await
+            .ok()
+            .and_then(|response| {
+                response
+                    .headers()
+                    .get("access-control-allow-headers")
+                    .cloned()
+            });
+        assert_eq!(allowed, Some(HeaderValue::from_static("authorization")));
     }
 
     #[tokio::test]

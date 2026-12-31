@@ -16,6 +16,8 @@ pub mod error;
 pub mod help;
 /// Background checks and the uptime history they build.
 pub(crate) mod history;
+/// The media stack of an agent's machine, such as Jellyfin and Radarr.
+pub(crate) mod media;
 /// Connection state of the personal and external networks.
 pub(crate) mod network;
 /// Common types that can be glob-imported for convenience.
@@ -81,7 +83,7 @@ pub async fn run(args: &Args) -> Result<()> {
         result = tokio::signal::ctrl_c() => {
             tracing::info!("Interrupted: {:?}", result);
         },
-        result = server::start(&config, history.clone(), resources.clone(), services.clone()) => {
+        result = server::start(&config, history.clone(), resources.clone(), services.clone(), media::Store::new(&config)) => {
             tracing::info!("Server stopped: {:?}", result);
         },
         result = history::start(&config, store.clone(), history) => {

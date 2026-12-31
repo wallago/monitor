@@ -9,12 +9,14 @@ import {
   record,
   saveHistory,
 } from "../history";
+import { fetchMedia, type MediaAnswer, mediaServices, savedMediaKey, saveMediaKey } from "../media";
 import { fetchNetworkState, type NetworkState } from "../network";
 import { fetchHosts, type HostSummary } from "../resources";
 import { fetchServices, type HostServices, ownServices, servicesOf } from "../services";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceList, type NetworkGroup } from "./DeviceList";
-import { NetworkSidebar } from "./NetworkSidebar";
+import { Media } from "./Media";
+import { MEDIA, type MediaEntry, NetworkSidebar } from "./NetworkSidebar";
 import { Pages } from "./Pages";
 import { PullToRefresh, RefreshContext } from "./PullToRefresh";
 import { Resources } from "./Resources";
@@ -32,6 +34,9 @@ const HOSTS_MS = 60_000;
 
 /** How often every host's services are fetched again, in milliseconds. */
 const SERVICES_MS = 30_000;
+
+/** How often the media stack is fetched again, in milliseconds. */
+const MEDIA_MS = 10_000;
 
 /** How many round trips the average ping is taken over. */
 const PINGS = 30;
@@ -86,6 +91,9 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
   const [services, setServices] = useState<HostServices[]>([]);
+  // Null until the server first answers.
+  const [media, setMedia] = useState<MediaAnswer | null>(null);
+  const [mediaKey, setMediaKey] = useState(savedMediaKey);
   const [network, setNetwork] = useState(() => stored(NETWORK_KEY) ?? "personal");
   // A phone starts folded: unfolded, the sidebar covers the list.
   const [open, setOpen] = useState(() => !narrow() && stored(SIDEBAR_KEY) !== "folded");
@@ -209,6 +217,29 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
     };
   }, [server, tick]);
 
+  // The media stack, for its entry in the sidebar and its page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` changes on a pull to refresh, to fetch again at once.
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () => {
+      fetchMedia(mediaKey, controller.signal, server)
+        .then((next) => {
+          if (!controller.signal.aborted) {
+            setMedia(next);
+          }
+        })
+        .catch(() => {
+          // Unreachable: keep the last state, which says how old it is.
+        });
+    };
+    load();
+    const timer = setInterval(load, MEDIA_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [server, tick, mediaKey]);
+
   const refresh = () =>
     new Promise<void>((resolve) => {
       refreshed.current?.();
@@ -248,6 +279,9 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   const serverPicked = selected === SERVER;
   const serverName = hosts.find((summary) => summary.own)?.host ?? "Server";
 
+  const mediaEntry = toMediaEntry(media, services);
+  const onMedia = network === MEDIA && media !== null && mediaEntry !== undefined;
+
   const pickNetwork = (id: string) => {
     setNetwork(id);
     store(NETWORK_KEY, id);
@@ -261,7 +295,7 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
   };
 
   return refreshable(
-    <div className={picked || serverPicked ? "monitor picked" : "monitor"}>
+    <div className={!onMedia && (picked || serverPicked) ? "monitor picked" : "monitor"}>
       <NetworkSidebar
         networks={groups.map((entry) => ({
           id: entry.id,
@@ -272,7 +306,8 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
           online: entry.devices.filter((device) => device.online).length,
           total: entry.devices.length,
         }))}
-        selected={group?.id ?? network}
+        media={mediaEntry}
+        selected={onMedia ? MEDIA : (group?.id ?? network)}
         onSelect={pickNetwork}
         open={open}
         onToggle={toggle}
@@ -286,70 +321,99 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
           onClick={() => setOpen(false)}
         />
       )}
-      <aside className="list">
-        <button
-          type="button"
-          className={serverPicked ? "card server-ping selected" : "card server-ping"}
-          aria-pressed={serverPicked}
-          onClick={() => setSelected(SERVER)}
-        >
-          <span className="label">
-            Server ping
-            {serverServices && <ServicesTag host={serverServices} />}
-          </span>
-          <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
-          <span className="muted">avg {Math.round(average)} ms</span>
-        </button>
-        {error && (
-          <p role="status" className="status error">
-            Server unreachable, showing the last state: {error}
-          </p>
-        )}
-        {group && <DeviceList group={group} selected={selected} onSelect={setSelected} />}
-      </aside>
-      <section className="pane" aria-label="Device">
-        {picked ? (
-          <DeviceDetail
-            key={picked.device.id}
-            device={picked.device}
-            network={picked.network}
-            now={now}
-            server={server}
-            onBack={() => setSelected(null)}
-          />
-        ) : serverPicked ? (
-          <article className="detail" aria-label="Server">
-            <button type="button" className="back" onClick={() => setSelected(null)}>
-              ‹ Devices
+      {onMedia ? (
+        <Media
+          answer={media}
+          services={services}
+          now={now}
+          tried={mediaKey !== ""}
+          onKey={(key) => {
+            saveMediaKey(key);
+            setMediaKey(key);
+          }}
+        />
+      ) : (
+        <>
+          <aside className="list">
+            <button
+              type="button"
+              className={serverPicked ? "card server-ping selected" : "card server-ping"}
+              aria-pressed={serverPicked}
+              onClick={() => setSelected(SERVER)}
+            >
+              <span className="label">
+                Server ping
+                {serverServices && <ServicesTag host={serverServices} />}
+              </span>
+              <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
+              <span className="muted">avg {Math.round(average)} ms</span>
             </button>
-            <h2 className="detail-title">{serverName}</h2>
-            <p className="address">Server · {server || window.location.host}</p>
-            {serverServices ? (
-              <Pages
-                label="Views"
-                pages={[
-                  {
-                    id: "resources",
-                    label: "Resources",
-                    render: (active) => <Resources server={server} active={active} />,
-                  },
-                  {
-                    id: "services",
-                    label: "Services",
-                    render: () => <Services host={serverServices} now={now} />,
-                  },
-                ]}
-              />
-            ) : (
-              <Resources server={server} />
+            {error && (
+              <p role="status" className="status error">
+                Server unreachable, showing the last state: {error}
+              </p>
             )}
-          </article>
-        ) : (
-          <p className="empty">Pick a device to see its history.</p>
-        )}
-      </section>
+            {group && <DeviceList group={group} selected={selected} onSelect={setSelected} />}
+          </aside>
+          <section className="pane" aria-label="Device">
+            {picked ? (
+              <DeviceDetail
+                key={picked.device.id}
+                device={picked.device}
+                network={picked.network}
+                now={now}
+                server={server}
+                onBack={() => setSelected(null)}
+              />
+            ) : serverPicked ? (
+              <article className="detail" aria-label="Server">
+                <button type="button" className="back" onClick={() => setSelected(null)}>
+                  ‹ Devices
+                </button>
+                <h2 className="detail-title">{serverName}</h2>
+                <p className="address">Server · {server || window.location.host}</p>
+                {serverServices ? (
+                  <Pages
+                    label="Views"
+                    pages={[
+                      {
+                        id: "resources",
+                        label: "Resources",
+                        render: (active) => <Resources server={server} active={active} />,
+                      },
+                      {
+                        id: "services",
+                        label: "Services",
+                        render: () => <Services host={serverServices} now={now} />,
+                      },
+                    ]}
+                  />
+                ) : (
+                  <Resources server={server} />
+                )}
+              </article>
+            ) : (
+              <p className="empty">Pick a device to see its history.</p>
+            )}
+          </section>
+        </>
+      )}
     </div>,
   );
+}
+
+/** The media page's entry in the sidebar; none while no agent reports a media stack. */
+function toMediaEntry(media: MediaAnswer | null, services: HostServices[]): MediaEntry | undefined {
+  if (media === null || media.access === "none") {
+    return undefined;
+  }
+  const hosts = media.access === "open" ? media.hosts : [];
+  const checks = hosts.flatMap((host) => mediaServices(host, services));
+  return {
+    host: hosts.map((host) => host.host).join(", "),
+    up: checks.filter((check) => check.status === "up").length,
+    total: checks.length,
+  };
 }
 
 /** Every device of `state`, as the history records it. */

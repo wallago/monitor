@@ -28,13 +28,24 @@ let
   inherit (cfg) agent;
   # Where the agent service finds its token, handed over like the Supabase key.
   agentCredential = "/run/credentials/monitor-agent.service/token";
+  # `agent.settings.media.<app>.key_file`, by app, handed over the same way.
+  mediaKeyFiles = lib.mapAttrs (_: app: app.key_file) (
+    lib.filterAttrs (_: app: lib.isAttrs app && app ? key_file) (agent.settings.media or { })
+  );
   agentConfigFile = settingsFormat.generate "monitor-agent.toml" (
-    lib.recursiveUpdate agent.settings {
-      agent = {
-        inherit (agent) url;
-        token_file = agentCredential;
-      };
-    }
+    lib.foldl' lib.recursiveUpdate agent.settings [
+      {
+        agent = {
+          inherit (agent) url;
+          token_file = agentCredential;
+        };
+      }
+      (lib.optionalAttrs (mediaKeyFiles != { }) {
+        media = lib.mapAttrs (name: _: {
+          key_file = "/run/credentials/monitor-agent.service/${name}-key";
+        }) mediaKeyFiles;
+      })
+    ]
   );
   # Reads the state of the units `settings.services.checks` lists, over D-Bus,
   # which any user may do.
@@ -158,11 +169,20 @@ in
             resources.mounts = [ "/" "/nix" ];
             services.checks.todo.unit = "todo.service";
             agent.push_secs = 30;
+            media = {
+              drive = "/data";
+              radarr = {
+                url = "http://127.0.0.1:7878";
+                key_file = config.sops.secrets.radarr-key.path;
+              };
+            };
           }
         '';
         description = ''
           Written to the agent's `config.toml`, next to `agent.url` and its
-          token; see `apps/server/config.example.toml`.
+          token; see `apps/server/config.example.toml`. The `key_file` of each
+          `media` app is handed over as a systemd credential, so it can stay
+          readable by root only.
         '';
       };
     };
@@ -196,7 +216,10 @@ in
             ]
             ++ verbosity
           );
-          LoadCredential = [ "token:${agent.tokenFile}" ];
+          LoadCredential = [
+            "token:${agent.tokenFile}"
+          ]
+          ++ lib.mapAttrsToList (name: file: "${name}-key:${toString file}") mediaKeyFiles;
           SupplementaryGroups = lib.optional cfg.readPower "monitor-power";
           # A server that can't be reached is retried by the agent itself.
           RestartSec = 10;

@@ -71,6 +71,36 @@ url  = "http://127.0.0.1:5504/"
 [services.checks.headscale]
 unit = "headscale.service"
 
+# Optional: the media stack of an agent's machine, on the app's Media page.
+# Here, on the server, only `access`: the page shows what is being watched, so
+# each device must give a key to read it. Make one with `openssl rand -hex 32`,
+# type it in the app, and put `printf %s "$key" | sha256sum` here. Without it,
+# no media is served.
+[media]
+access = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+# The rest goes in the agent's config, on the machine that runs the apps. Every
+# app is optional, and its API key never leaves that machine.
+interval_secs = 10
+timeout_secs  = 5
+# drive         = "/data"
+# `[services.checks]` names: the VPN downloads go through, and others of the
+# stack that have no page to open.
+# vpn    = "proton-tunnel"
+# checks = ["proton-natpmp"]
+#
+# Where each app opens from a browser, by its `[services.checks]` name.
+# [media.links]
+# jellyfin = "http://10.100.0.5:8096"
+#
+# [media.jellyfin]
+# url      = "http://127.0.0.1:8096"
+# key_file = "/run/credentials/monitor-agent.service/jellyfin-key"
+#
+# The same for [media.radarr], [media.sonarr] and [media.seerr]. qBittorrent
+# has no key: it must let this machine in without a password.
+# [media.qbittorrent]
+# url = "http://127.0.0.1:8080"
+
 # Optional: alerts to an ntfy topic when a service goes down or an agent stops
 # reporting, and again once it recovers. Only changes are sent, after they
 # hold `confirm` looks in a row; a host gone quiet sends one alert, not one
