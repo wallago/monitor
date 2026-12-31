@@ -335,18 +335,12 @@
   font: inherit;
 }
 .media-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   background: radial-gradient(circle at 80% 34%, #403763, #1b1d29 68%);
 }
 .media-summary strong {
   display: block;
   font-size: 34px;
   letter-spacing: -1px;
-}
-.media-summary svg {
-  max-width: 42%;
 }
 .media-checks {
   margin-top: 14px;

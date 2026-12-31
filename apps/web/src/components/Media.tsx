@@ -72,19 +72,6 @@ export function Media({ hosts, server, now, checksState }: Props) {
               : "Last known checks"}
           </span>
         </div>
-        <svg viewBox="0 0 124 94" width="124" aria-hidden="true">
-          <path d="M7 68 61 43 118 68 64 93Z" fill="#121422" />
-          {[18, 0].map((y) => (
-            <g key={y} transform={`translate(0 ${y})`} stroke="#9c8bdf" strokeLinejoin="round">
-              <path d="M10 31 64 55 114 31V48L64 72 10 48Z" fill="#393452" />
-              <path d="M64 55 114 31V48L64 72Z" fill="#24223e" />
-              <path d="M10 31 60 7 114 31 64 55Z" fill="#6758a3" />
-              <path d="m18 43 21 9" stroke="#151327" strokeWidth="4" strokeLinecap="round" />
-              <circle cx="55" cy="58" r="2" fill="#e1d8ff" />
-            </g>
-          ))}
-          <path d="m51 24 26 6-21 10Z" fill="#efeaff" />
-        </svg>
       </div>
       <div className="m-list media-checks" key={host.host}>
         {services.map((s) => {
