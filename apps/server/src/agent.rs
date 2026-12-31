@@ -1,5 +1,6 @@
 //! Agent mode: samples this machine like the server samples its own, checks
-//! its services, and sends both to the server every `push_secs`.
+//! its services, and sends both to the server every `push_secs`. The media
+//! stack, if there is one, goes on its own timer: only its newest state counts.
 //!
 //! Samples and checks the server hasn't taken wait for the next push, up to a
 //! day of them, so a network drop leaves no hole; only time the machine was
@@ -12,6 +13,7 @@ use serde::Serialize;
 
 use crate::{
     config::{Config, agent::AgentConfig},
+    media::{self, Reader as MediaReader},
     prelude::*,
     resources::{
         Sample, Sampler, Snapshot,
@@ -184,8 +186,31 @@ impl Health {
     /// Notes that a push of `what` failed with `error`.
     fn failed(&mut self, what: &str, error: &Error) {
         if !self.failing {
-            tracing::warn!("Could not send {what}, keeping them for the next try: {error}");
+            tracing::warn!("Could not send {what}, trying again: {error}");
             self.failing = true;
+        }
+    }
+}
+
+/// Reads the media stack and sends what it sees every `interval_secs`, until
+/// the process stops; waits forever if there is none.
+async fn send_media(reader: Option<MediaReader>, interval_secs: u64, sender: &Sender, host: &str) {
+    let Some(mut reader) = reader else {
+        return std::future::pending().await;
+    };
+    let mut ticks = tokio::time::interval(Duration::from_secs(interval_secs));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut health = Health::default();
+    loop {
+        ticks.tick().await;
+        let push = media::Push {
+            host: host.to_string(),
+            interval_secs,
+            media: reader.read().await,
+        };
+        match sender.send("/api/media/push", &push).await {
+            Ok(()) => health.ok(),
+            Err(error) => health.failed("the media stack", &error),
         }
     }
 }
@@ -195,7 +220,7 @@ impl Health {
 ///
 /// # Errors
 ///
-/// Returns an error if the token can't be read; a push that fails is logged
+/// Returns an error if the token or an app's API key can't be read; a push that fails is logged
 /// and retried.
 pub(crate) async fn start(config: &Config, agent: &AgentConfig) -> Result<()> {
     let resources = &config.resources;
@@ -219,8 +244,13 @@ pub(crate) async fn start(config: &Config, agent: &AgentConfig) -> Result<()> {
     // The first push waits for samples.
     push_ticks.tick().await;
     let mut health = Health::default();
+    let media = &config.media;
+    let reader = media.reads().then(|| MediaReader::new(media)).transpose()?;
+    let sending_media = send_media(reader, media.interval_secs.max(1), &sender, &host);
+    tokio::pin!(sending_media);
     loop {
         tokio::select! {
+            () = &mut sending_media => {}
             _ = read_ticks.tick() => {
                 if let Some(snapshot) = sampler.read().await {
                     outbox.add(snapshot);

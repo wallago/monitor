@@ -12,6 +12,8 @@ pub(crate) mod agent;
 pub(crate) mod headscale;
 /// Background checks and uptime history settings.
 pub(crate) mod history;
+/// Media stack settings.
+pub(crate) mod media;
 /// ntfy alerts settings.
 pub(crate) mod ntfy;
 /// System resources settings.
@@ -45,6 +47,9 @@ pub(crate) struct Config {
     pub(crate) resources: resources::ResourcesConfig,
     /// Services on this machine to check, such as `atticd`.
     pub(crate) services: services::ServicesConfig,
+    /// The media stack, such as Jellyfin and Radarr: read by an agent, served
+    /// to whoever has the key.
+    pub(crate) media: media::MediaConfig,
     /// Agent mode: send this machine's resources to a server elsewhere, and
     /// run nothing else.
     pub(crate) agent: Option<agent::AgentConfig>,
@@ -88,6 +93,7 @@ impl Config {
         config
             .services
             .validate()
+            .and_then(|()| config.media.validate())
             .map_err(|error| Error::Config(format!("{}: {error}", path.display())))?;
         Ok(config)
     }

@@ -60,14 +60,18 @@ pub(crate) fn authorized(
     host: &str,
     headers: &HeaderMap,
 ) -> bool {
-    let Some(expected) = tokens.get(host) else {
-        return false;
-    };
+    tokens
+        .get(host)
+        .is_some_and(|expected| bears(headers, expected))
+}
+
+/// Whether `headers` carry the token or key whose SHA-256 is `expected`.
+pub(crate) fn bears(headers: &HeaderMap, expected: &str) -> bool {
     headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|token| !token.trim().is_empty() && token_hash(token) == *expected)
+        .is_some_and(|token| !token.trim().is_empty() && token_hash(token) == expected)
 }
 
 /// Takes in an agent's push: `401` unless its host is listed and the token

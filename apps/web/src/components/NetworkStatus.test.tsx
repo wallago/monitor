@@ -294,3 +294,38 @@ test("tags the server ping card with the server's own services", async () => {
   const card = await screen.findByRole("button", { name: /Server ping/ });
   await waitFor(() => expect(card.textContent).toContain("1/2 services"));
 });
+
+test("opens the media page from the sidebar once an agent reports one", async () => {
+  const media = {
+    host: "krill",
+    last_seen: now,
+    fresh: true,
+    playing: [],
+    downloads: null,
+    speed: null,
+    upcoming: null,
+    requests: null,
+    drive: null,
+    links: {},
+    vpn: null,
+    checks: [],
+    errors: {},
+  };
+  const others = serve(state);
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (!url.endsWith("api/media")) {
+      return others(url);
+    }
+    const allowed = new Headers(init?.headers).get("authorization") === "Bearer abc";
+    return Promise.resolve(
+      allowed ? new Response(JSON.stringify([media])) : new Response(null, { status: 401 }),
+    );
+  });
+  render(<NetworkStatus />);
+  fireEvent.click(await screen.findByRole("button", { name: /Media/ }));
+  expect(screen.queryByRole("region", { name: "Personal network (wg0)" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Access key"), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: "Show media" }));
+  expect(await screen.findByText("Nothing is playing.")).toBeDefined();
+  expect(localStorage.getItem("monitor.media-key")).toBe("abc");
+});

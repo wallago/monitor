@@ -1,3 +1,6 @@
+/** What the sidebar calls the media page when it is picked. */
+export const MEDIA = "media";
+
 /** A network as the sidebar lists it. */
 export interface NetworkEntry {
   id: string;
@@ -12,9 +15,21 @@ export interface NetworkEntry {
   total: number;
 }
 
+/** The media page as the sidebar lists it. */
+export interface MediaEntry {
+  /** The machine it runs on, or "" while it isn't known. */
+  host: string;
+  /** Its checks: how many are up, of how many; none while they aren't known. */
+  up: number;
+  total: number;
+}
+
 /** Props of {@link NetworkSidebar}. */
 interface NetworkSidebarProps {
   networks: NetworkEntry[];
+  /** The media page, if an agent reports a media stack. */
+  media?: MediaEntry | undefined;
+  /** A network's id, or {@link MEDIA}. */
   selected: string;
   onSelect: (id: string) => void;
   /** Unfolded: names and counts. Folded: a narrow rail of short names. */
@@ -22,9 +37,10 @@ interface NetworkSidebarProps {
   onToggle: () => void;
 }
 
-/** The networks, to pick the one whose devices are listed; folds into a narrow rail. */
+/** The networks, to pick the one whose devices are listed, and the media page; folds into a narrow rail. */
 export function NetworkSidebar({
   networks,
+  media,
   selected,
   onSelect,
   open,
@@ -75,6 +91,34 @@ export function NetworkSidebar({
           </li>
         ))}
       </ul>
+      {media && (
+        <div className="media-entry">
+          <button
+            type="button"
+            className={selected === MEDIA ? "network selected" : "network"}
+            aria-current={selected === MEDIA ? "true" : undefined}
+            onClick={() => onSelect(MEDIA)}
+          >
+            <span
+              className={`dot ${media.total === 0 ? "" : media.up < media.total ? "down" : "up"}`}
+              aria-hidden="true"
+            />
+            {open ? (
+              <span className="grow">
+                <span className="network-name">Media</span>
+                <span className="network-short">{media.host}</span>
+              </span>
+            ) : (
+              <span className="network-short">Media</span>
+            )}
+            {open && media.total > 0 && (
+              <span className="count">
+                {media.up}/{media.total}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
     </nav>
   );
 }

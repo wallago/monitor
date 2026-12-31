@@ -163,6 +163,10 @@
                             url = "http://10.100.0.1:5506";
                             tokenFile = "/run/secrets/monitor-agent-token";
                             settings.resources.mounts = [ "/nix" ];
+                            settings.media.radarr = {
+                              url = "http://127.0.0.1:7878";
+                              key_file = "/run/secrets/radarr-key";
+                            };
                           };
                         };
                       }
@@ -171,11 +175,13 @@
               in
               pkgs.runCommand "monitor-agent-unit-loads-its-token" { } ''
                 grep -q 'LoadCredential=token:/run/secrets/monitor-agent-token' ${unit}/monitor-agent.service
+                grep -q 'LoadCredential=radarr-key:/run/secrets/radarr-key' ${unit}/monitor-agent.service
                 grep -q 'SupplementaryGroups=monitor-power' ${unit}/monitor-agent.service
                 config=$(grep -o '/nix/store/[^ ]*-monitor-agent.toml' ${unit}/monitor-agent.service)
                 grep -q 'token_file = "/run/credentials/monitor-agent.service/token"' "$config"
                 grep -q 'url = "http://10.100.0.1:5506"' "$config"
                 grep -q '"/nix"' "$config"
+                grep -q 'key_file = "/run/credentials/monitor-agent.service/radarr-key"' "$config"
                 grep -q 'systemctl = "/nix/store/.*/bin/systemctl"' "$config"
                 cp -r ${unit} $out
               '';
