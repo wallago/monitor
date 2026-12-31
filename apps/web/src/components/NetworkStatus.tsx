@@ -94,6 +94,7 @@ export function NetworkStatus({ server = "", settings }: NetworkStatusProps) {
   const [pings, setPings] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
+  const [checksState, setChecksState] = useState<"loading" | "ready" | "failed">("loading");
   const [services, setServices] = useState<HostServices[]>([]);
   const [network, setNetwork] = useState(() => stored(NETWORK_KEY) ?? "personal");
   // A phone starts folded: unfolded, the sidebar covers the list.
@@ -204,10 +205,11 @@ export function NetworkStatus({ server = "", settings }: NetworkStatusProps) {
         .then((next) => {
           if (!controller.signal.aborted) {
             setServices(next);
+            setChecksState("ready");
           }
         })
         .catch(() => {
-          // Unreachable: keep the last states, which say how old they are.
+          if (!controller.signal.aborted) setChecksState("failed");
         });
     };
     load();
@@ -326,6 +328,7 @@ export function NetworkStatus({ server = "", settings }: NetworkStatusProps) {
         error={error}
         now={now}
         settings={settings}
+        checksState={checksState}
         services={services}
       />,
     );

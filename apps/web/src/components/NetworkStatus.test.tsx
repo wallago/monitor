@@ -317,3 +317,44 @@ test("mobile navigation filters devices, opens details and remembers the network
   expect(localStorage.getItem("monitor.network")).toBe("external");
   expect(screen.getByText(/permission denied/)).toBeDefined();
 });
+
+test("Media filters checks on the active network and requests the chosen host's traffic", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const base: HostServices = {
+    host: "coral",
+    own: true,
+    fresh: true,
+    last_seen: now,
+    interval_secs: 30,
+    services: [
+      { name: "Jellyfin", status: "up", recent: [], uptime: 1 },
+      { name: "Atuin", status: "up", recent: [], uptime: 1 },
+    ],
+  };
+  const fetch = serve(state, {}, hosts, squidLive, [
+    base,
+    {
+      ...base,
+      own: false,
+      host: "Squid",
+      fresh: false,
+      services: [
+        { name: "Downloads", unit: "qbittorrent-nox.service", status: "up", recent: [], uptime: 1 },
+      ],
+    },
+  ]);
+  render(<NetworkStatus />);
+  fireEvent.click(await screen.findByRole("button", { name: "Media" }));
+  expect(await screen.findByText("Jellyfin")).toBeDefined();
+  expect(screen.queryByText("Atuin")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Media host"), { target: { value: "Squid" } });
+  expect(screen.getByText("No report")).toBeDefined();
+  expect(fetch).toHaveBeenCalledWith("api/resources?host=Squid", expect.anything());
+  fireEvent.change(screen.getByLabelText("Network"), { target: { value: "external" } });
+  expect(screen.queryByText("Downloads")).toBeNull();
+  expect(screen.getByText("Jellyfin")).toBeDefined();
+});

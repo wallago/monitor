@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { formatUptime, uptime } from "../history";
 import { type HostServices, ownServices } from "../services";
+import { Media } from "./Media";
 import type { Network } from "./NetworkStatus";
 import { Resources } from "./Resources";
 import { Services } from "./Services";
@@ -10,6 +11,7 @@ const paths = {
   Overview: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   Devices: "M3 4h15v6M13 14H3V4M7 18h5M10 14v4M16 10h6v11h-6z",
   Services: "m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
+  Media: "M3 5h18v14H3zM10 9l5 3-5 3z",
   Settings: "M4 6h7M15 6h5M4 18h3M11 18h9M4 12h11M19 12h1M11 4h4v4h-4zM7 16h4v4H7zM15 10h4v4h-4z",
   server: "M3 3h18v7H3zM3 14h18v7H3zM7 6.5h1M7 17.5h1M12 6.5h5M12 17.5h5",
   pulse: "M2 12h5l3-9 4 18 3-9h5",
@@ -32,7 +34,7 @@ function Icon({ name }: { name: keyof typeof paths }) {
     </svg>
   );
 }
-const tabs = ["Overview", "Devices", "Services", "Settings"] as const;
+const tabs = ["Overview", "Devices", "Services", "Media", "Settings"] as const;
 type Tab = (typeof tabs)[number];
 interface Props {
   group: Network;
@@ -44,6 +46,7 @@ interface Props {
   ping: number | undefined;
   average: number;
   services: HostServices[];
+  checksState: "loading" | "ready" | "failed";
   now: number;
   error: string | null;
   detail: ReactNode;
@@ -60,6 +63,7 @@ export function Mobile({
   ping,
   average,
   services,
+  checksState,
   now,
   error,
   detail,
@@ -286,6 +290,15 @@ export function Mobile({
                 </p>
               )}
             </>
+          )}
+          {tab === "Media" && (
+            <Media
+              key={group.id}
+              hosts={hosts}
+              server={server}
+              now={now}
+              checksState={checksState}
+            />
           )}
           {tab === "Settings" && (
             <>
