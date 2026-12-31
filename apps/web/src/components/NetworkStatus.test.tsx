@@ -294,3 +294,71 @@ test("tags the server ping card with the server's own services", async () => {
   const card = await screen.findByRole("button", { name: /Server ping/ });
   await waitFor(() => expect(card.textContent).toContain("1/2 services"));
 });
+
+test("mobile navigation filters devices, opens details and remembers the network", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  serve(state, {}, hosts, { ...squidLive, host: "coral" });
+  render(<NetworkStatus settings={<p>Server address</p>} />);
+  expect(await screen.findByText("Network usage · coral")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+  fireEvent.click(screen.getByRole("button", { name: "Offline" }));
+  expect(screen.queryByRole("button", { name: /squid/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /sponge/ }));
+  expect(screen.getByRole("article", { name: "sponge" })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(screen.getByText("Server address")).toBeDefined();
+  fireEvent.change(screen.getByRole("combobox", { name: "Network" }), {
+    target: { value: "external" },
+  });
+  expect(localStorage.getItem("monitor.network")).toBe("external");
+  expect(screen.getByText(/permission denied/)).toBeDefined();
+});
+
+test("Media filters checks on the active network and requests the chosen host's traffic", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const base: HostServices = {
+    host: "coral",
+    own: true,
+    fresh: true,
+    last_seen: now,
+    interval_secs: 30,
+    services: [
+      { name: "Jellyfin", status: "up", recent: [], uptime: 1 },
+      { name: "Atuin", status: "up", recent: [], uptime: 1 },
+    ],
+  };
+  const fetch = serve(state, {}, hosts, squidLive, [
+    base,
+    {
+      ...base,
+      own: false,
+      host: "Squid",
+      fresh: false,
+      services: [
+        { name: "Downloads", unit: "qbittorrent-nox.service", status: "up", recent: [], uptime: 1 },
+      ],
+    },
+  ]);
+  render(<NetworkStatus />);
+  fireEvent.click(await screen.findByRole("button", { name: "Media" }));
+  const app = await screen.findByText("Jellyfin");
+  expect(screen.getByRole("heading", { name: "Apps" })).toBeDefined();
+  fireEvent.click(app);
+  expect(app.closest("details")?.open).toBe(true);
+  expect(await screen.findByText("No mounts reported.")).toBeDefined();
+  expect(screen.queryByText("Atuin")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Media host"), { target: { value: "Squid" } });
+  expect(screen.getByText("No report")).toBeDefined();
+  expect(fetch).toHaveBeenCalledWith("api/resources?host=Squid", expect.anything());
+  fireEvent.change(screen.getByLabelText("Network"), { target: { value: "external" } });
+  expect(screen.queryByText("Downloads")).toBeNull();
+  expect(screen.getByText("Jellyfin")).toBeDefined();
+});

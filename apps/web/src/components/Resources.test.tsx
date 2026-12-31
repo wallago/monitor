@@ -110,3 +110,35 @@ test("shows the host it is given", async () => {
     expect.anything(),
   );
 });
+
+test("overview displays server receive and send rates in bytes per second", async () => {
+  vi.stubGlobal(
+    "fetch",
+    answering({ ...state, latest: { ...latest, net_rx_bps: 2500000, net_tx_bps: 8000 } }),
+  );
+  render(<Resources summary="network" />);
+  expect(await screen.findByText("2.5 MB/s")).toBeDefined();
+  expect(screen.getByText("8 kB/s")).toBeDefined();
+  expect(screen.queryByText("CPU and GPU")).toBeNull();
+});
+
+test("media prioritizes /data and lets the user inspect another mount", async () => {
+  vi.stubGlobal(
+    "fetch",
+    answering({
+      ...state,
+      mounts: [...state.mounts, { path: "/data", used: 2.1e12, total: 4e12 }],
+    }),
+  );
+  render(<Resources summary="media" />);
+  expect(await screen.findByText("1.9 TB free")).toBeDefined();
+  expect(screen.getByText("2.1 TB used")).toBeDefined();
+  fireEvent.change(screen.getByLabelText("Drive path"), { target: { value: "/" } });
+  expect(screen.getByText("247 GB free")).toBeDefined();
+});
+test("media hides stale drive capacity", async () => {
+  vi.stubGlobal("fetch", answering({ ...state, online: false }));
+  render(<Resources summary="media" />);
+  expect(await screen.findByText("Drive status unavailable")).toBeDefined();
+  expect(screen.queryByText("247 GB free")).toBeNull();
+});

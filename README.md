@@ -35,9 +35,17 @@ The web app also ships as a native app, built with Tauri:
 
 ```sh
 just web::tauri-dev              # desktop window, reloading on change
+nix develop .#android --command just web::android-dev  # live reload on a phone
 just web::android-keystore       # once: the key that signs every APK
 nix develop .#android --command just web::apk dist   # signed arm64 APK
 ```
+
+For live development, enable Android debugging, connect by USB or pair
+over Wi-Fi and check `adb devices` in the Android shell. The phone needs
+to reach the development machine on TCP 5173 (Vite) and 1421 (HMR) on a
+trusted LAN. No release keystore is needed. Use the Monitor server address
+reachable from the phone. The mobile overview shows traffic for the server
+as a whole, independent of the selected WireGuard or Headscale device list.
 
 The app has no server of its own: on first launch it asks for the server's
 address (for example the homelab PC's WireGuard IP and port 3000).
@@ -80,4 +88,3 @@ release.
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.
-

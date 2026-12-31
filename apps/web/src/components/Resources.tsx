@@ -32,6 +32,8 @@ interface ResourcesProps {
   host?: string | null;
   /** Whether the page is on screen; it only polls while it is. */
   active?: boolean;
+  /** Compact chart, optionally with the media host's drive usage. */
+  summary?: "network" | "media";
 }
 
 /** What each range button says. */
@@ -65,7 +67,7 @@ const rate = (value: number) => `${formatBytes(value)}/s`;
  * One machine's CPU, GPU, memory, power, temperatures, disks and network,
  * live and over time: the server's own, or a host whose agent reports to it.
  */
-export function Resources({ server = "", host = null, active = true }: ResourcesProps) {
+export function Resources({ server = "", host = null, active = true, summary }: ResourcesProps) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [range, setRange] = useState<Range>("live");
@@ -132,7 +134,7 @@ export function Resources({ server = "", host = null, active = true }: Resources
     color,
     points: points(key),
   });
-  const power = points("package_w");
+
   const step = { live: live.interval_secs, "1h": 60, "24h": 60, "7d": 3600, "30d": 3600 }[range];
   const now = Date.now() / 1000;
   const span: [number, number] = [now - RANGE_SECS[range], now];
@@ -140,6 +142,67 @@ export function Resources({ server = "", host = null, active = true }: Resources
   // without samples in the live view.
   const gap = range === "live" ? Math.max(60, 3 * live.interval_secs) : 1.5 * step;
   const chart = { gap, span };
+  const ranges = (
+    <fieldset className="range">
+      <legend className="sr-only">Time range</legend>
+      {RANGES.map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={range === option}
+          onClick={() => {
+            if (range !== option) {
+              setBuckets([]);
+              setRange(option);
+            }
+          }}
+        >
+          {RANGE_LABELS[option]}
+        </button>
+      ))}
+    </fieldset>
+  );
+  const networkChart = (
+    <ResourceChart
+      title="Network"
+      {...chart}
+      format={rate}
+      series={[line("in", "var(--accent)", "net_rx_bps"), line("out", "var(--info)", "net_tx_bps")]}
+    />
+  );
+  if (summary) {
+    const show = (value: number | null | undefined) =>
+      live.online && value != null && !error ? rate(value) : "—";
+    const traffic = (
+      <>
+        <div className="traffic-title">Network usage · {live.host}</div>
+        {ranges}
+        <div className="rates">
+          <div>
+            ↓ Download<strong>{show(latest?.net_rx_bps)}</strong>
+          </div>
+          <div>
+            ↑ Upload<strong>{show(latest?.net_tx_bps)}</strong>
+          </div>
+        </div>
+        {(!live.online || error) && (
+          <p role="status" className="status error">
+            {error ?? "Host offline"}
+          </p>
+        )}
+        {networkChart}
+      </>
+    );
+    if (summary === "network") return traffic;
+    return (
+      <>
+        <Drive live={live} stale={!!error || !live.online} />
+        <h2>Host traffic</h2>
+        <div className="m-hero">{traffic}</div>
+      </>
+    );
+  }
+  const power = points("package_w");
   const known = power.flatMap((point) => (point.v === null ? [] : [point.v]));
   const peak = Math.max(0, ...power.map((point) => point.peak ?? point.v ?? 0));
   const powerNote =
@@ -170,19 +233,7 @@ export function Resources({ server = "", host = null, active = true }: Resources
             )}
           </p>
         </div>
-        <fieldset className="range">
-          <legend className="sr-only">Time range</legend>
-          {RANGES.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={range === option}
-              onClick={() => setRange(option)}
-            >
-              {RANGE_LABELS[option]}
-            </button>
-          ))}
-        </fieldset>
+        {ranges}
       </div>
       {error && (
         <p role="status" className="status error">
@@ -228,15 +279,7 @@ export function Resources({ server = "", host = null, active = true }: Resources
             line("NVMe", "var(--info)", "nvme_temp_c"),
           ]}
         />
-        <ResourceChart
-          title="Network"
-          {...chart}
-          format={rate}
-          series={[
-            line("in", "var(--accent)", "net_rx_bps"),
-            line("out", "var(--info)", "net_tx_bps"),
-          ]}
-        />
+        {networkChart}
         <Disks live={live} />
       </div>
     </div>
@@ -335,6 +378,64 @@ function Disks({ live }: DisksProps) {
           read {rate(latest.disk_read_bps)} · write {rate(latest.disk_write_bps)}
         </p>
       )}
+    </section>
+  );
+}
+
+/** Keep the selected path visible if the drive disappears between reports. */
+function Drive({ live, stale }: { live: LiveState; stale: boolean }) {
+  const [path, setPath] = useState(
+    () => live.mounts.find((m) => m.path === "/data")?.path ?? live.mounts[0]?.path ?? "",
+  );
+  const selected =
+    path || live.mounts.find((m) => m.path === "/data")?.path || live.mounts[0]?.path;
+  const mount = live.mounts.find((m) => m.path === selected);
+  const percent =
+    mount && mount.total > 0 ? Math.min(100, Math.max(0, (100 * mount.used) / mount.total)) : 0;
+  return (
+    <section aria-label="Drive">
+      <div className="m-row media-heading">
+        <h2 className="grow">Drive</h2>
+        {live.mounts.length > 1 || (!mount && selected) ? (
+          <select
+            aria-label="Drive path"
+            value={selected}
+            onChange={(e) => setPath(e.target.value)}
+          >
+            {!mount && <option>{selected}</option>}
+            {live.mounts.map((m) => (
+              <option key={m.path}>{m.path}</option>
+            ))}
+          </select>
+        ) : (
+          <strong>{selected}</strong>
+        )}
+      </div>
+      <div className="m-hero media-drive">
+        {stale ? (
+          <span className="m-warn">Drive status unavailable</span>
+        ) : !mount || mount.total <= 0 ? (
+          <span className="muted">
+            {selected ? `No capacity reported for ${selected}` : "No mounts reported."}
+          </span>
+        ) : (
+          <>
+            <div className="m-row">
+              <strong className="grow">
+                {formatBytes(Math.max(0, mount.total - mount.used))} free
+              </strong>
+              <span className="muted">of {formatBytes(mount.total)}</span>
+            </div>
+            <span className={`bar ${level(percent, 80, 90)}`}>
+              <i style={{ width: `${percent}%` }} />
+            </span>
+            <div className="m-row muted">
+              <span className="grow">{formatBytes(mount.used)} used</span>
+              {Math.round(percent)}% used
+            </div>
+          </>
+        )}
+      </div>
     </section>
   );
 }

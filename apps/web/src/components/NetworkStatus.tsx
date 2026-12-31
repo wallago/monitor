@@ -14,6 +14,7 @@ import { fetchHosts, type HostSummary } from "../resources";
 import { fetchServices, type HostServices, ownServices, servicesOf } from "../services";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceList, type NetworkGroup } from "./DeviceList";
+import { Mobile } from "./Mobile";
 import { NetworkSidebar } from "./NetworkSidebar";
 import { Pages } from "./Pages";
 import { PullToRefresh, RefreshContext } from "./PullToRefresh";
@@ -72,19 +73,28 @@ function store(key: string, value: string): void {
 interface NetworkStatusProps {
   /** The server's address, or "" for the page's own origin. */
   server?: string;
+  settings?: ReactNode;
 }
 
 /**
  * The networks in a sidebar, the picked one's devices as a list, and the
  * device picked in a pane beside it.
  */
-export function NetworkStatus({ server = "" }: NetworkStatusProps) {
+export function NetworkStatus({ server = "", settings }: NetworkStatusProps) {
+  const [mobile, setMobile] = useState(narrow);
+  useEffect(() => {
+    const media = globalThis.matchMedia?.("(max-width: 859px)");
+    const update = () => setMobile(narrow());
+    media?.addEventListener("change", update);
+    return () => media?.removeEventListener("change", update);
+  }, []);
   const [state, setState] = useState<NetworkState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<History>(() => loadHistory());
   const [pings, setPings] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
+  const [checksState, setChecksState] = useState<"loading" | "ready" | "failed">("loading");
   const [services, setServices] = useState<HostServices[]>([]);
   const [network, setNetwork] = useState(() => stored(NETWORK_KEY) ?? "personal");
   // A phone starts folded: unfolded, the sidebar covers the list.
@@ -195,10 +205,11 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
         .then((next) => {
           if (!controller.signal.aborted) {
             setServices(next);
+            setChecksState("ready");
           }
         })
         .catch(() => {
-          // Unreachable: keep the last states, which say how old they are.
+          if (!controller.signal.aborted) setChecksState("failed");
         });
     };
     load();
@@ -224,15 +235,18 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
 
   if (state === null) {
     return refreshable(
-      error ? (
-        <p role="status" className="status error">
-          Server unreachable: {error}
-        </p>
-      ) : (
-        <p role="status" className="empty">
-          Loading…
-        </p>
-      ),
+      <>
+        {error ? (
+          <p role="status" className="status error">
+            Server unreachable: {error}
+          </p>
+        ) : (
+          <p role="status" className="empty">
+            Loading…
+          </p>
+        )}
+        {settings}
+      </>,
     );
   }
 
@@ -260,95 +274,119 @@ export function NetworkStatus({ server = "" }: NetworkStatusProps) {
     store(SIDEBAR_KEY, open ? "folded" : "open");
   };
 
-  return refreshable(
-    <div className={picked || serverPicked ? "monitor picked" : "monitor"}>
-      <NetworkSidebar
-        networks={groups.map((entry) => ({
-          id: entry.id,
-          name: entry.name,
-          short: entry.short,
-          rail: entry.rail,
-          up: entry.up,
-          online: entry.devices.filter((device) => device.online).length,
-          total: entry.devices.length,
-        }))}
-        selected={group?.id ?? network}
-        onSelect={pickNetwork}
-        open={open}
-        onToggle={toggle}
-      />
-      {open && (
-        <button
-          type="button"
-          className="scrim"
-          aria-hidden="true"
-          tabIndex={-1}
-          onClick={() => setOpen(false)}
+  const detail = picked ? (
+    <DeviceDetail
+      key={picked.device.id}
+      device={picked.device}
+      network={picked.network}
+      now={now}
+      server={server}
+      onBack={() => setSelected(null)}
+    />
+  ) : serverPicked ? (
+    <article className="detail" aria-label="Server">
+      <button type="button" className="back" onClick={() => setSelected(null)}>
+        ‹ Devices
+      </button>
+      <h2 className="detail-title">{serverName}</h2>
+      <p className="address">Server · {server || window.location.host}</p>
+      {serverServices ? (
+        <Pages
+          label="Views"
+          pages={[
+            {
+              id: "resources",
+              label: "Resources",
+              render: (active) => <Resources server={server} active={active} />,
+            },
+            {
+              id: "services",
+              label: "Services",
+              render: () => <Services host={serverServices} now={now} />,
+            },
+          ]}
         />
+      ) : (
+        <Resources server={server} />
       )}
-      <aside className="list">
-        <button
-          type="button"
-          className={serverPicked ? "card server-ping selected" : "card server-ping"}
-          aria-pressed={serverPicked}
-          onClick={() => setSelected(SERVER)}
-        >
-          <span className="label">
-            Server ping
-            {serverServices && <ServicesTag host={serverServices} />}
-          </span>
-          <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
-          <span className="muted">avg {Math.round(average)} ms</span>
-        </button>
-        {error && (
-          <p role="status" className="status error">
-            Server unreachable, showing the last state: {error}
-          </p>
-        )}
-        {group && <DeviceList group={group} selected={selected} onSelect={setSelected} />}
-      </aside>
-      <section className="pane" aria-label="Device">
-        {picked ? (
-          <DeviceDetail
-            key={picked.device.id}
-            device={picked.device}
-            network={picked.network}
-            now={now}
-            server={server}
-            onBack={() => setSelected(null)}
+    </article>
+  ) : (
+    <p className="empty">Pick a device to see its history.</p>
+  );
+  if (mobile && group) {
+    return refreshable(
+      <Mobile
+        group={group}
+        groups={groups}
+        onNetwork={pickNetwork}
+        onSelect={setSelected}
+        detail={picked || serverPicked ? detail : null}
+        server={server}
+        serverName={serverName}
+        ping={ping}
+        average={average}
+        error={error}
+        now={now}
+        settings={settings}
+        checksState={checksState}
+        services={services}
+      />,
+    );
+  }
+  return refreshable(
+    <>
+      <div className={picked || serverPicked ? "monitor picked" : "monitor"}>
+        <NetworkSidebar
+          networks={groups.map((entry) => ({
+            id: entry.id,
+            name: entry.name,
+            short: entry.short,
+            rail: entry.rail,
+            up: entry.up,
+            online: entry.devices.filter((device) => device.online).length,
+            total: entry.devices.length,
+          }))}
+          selected={group?.id ?? network}
+          onSelect={pickNetwork}
+          open={open}
+          onToggle={toggle}
+        />
+        {open && (
+          <button
+            type="button"
+            className="scrim"
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={() => setOpen(false)}
           />
-        ) : serverPicked ? (
-          <article className="detail" aria-label="Server">
-            <button type="button" className="back" onClick={() => setSelected(null)}>
-              ‹ Devices
-            </button>
-            <h2 className="detail-title">{serverName}</h2>
-            <p className="address">Server · {server || window.location.host}</p>
-            {serverServices ? (
-              <Pages
-                label="Views"
-                pages={[
-                  {
-                    id: "resources",
-                    label: "Resources",
-                    render: (active) => <Resources server={server} active={active} />,
-                  },
-                  {
-                    id: "services",
-                    label: "Services",
-                    render: () => <Services host={serverServices} now={now} />,
-                  },
-                ]}
-              />
-            ) : (
-              <Resources server={server} />
-            )}
-          </article>
-        ) : (
-          <p className="empty">Pick a device to see its history.</p>
         )}
-      </section>
-    </div>,
+        <aside className="list">
+          <button
+            type="button"
+            className={serverPicked ? "card server-ping selected" : "card server-ping"}
+            aria-pressed={serverPicked}
+            onClick={() => setSelected(SERVER)}
+          >
+            <span className="label">
+              Server ping
+              {serverServices && <ServicesTag host={serverServices} />}
+            </span>
+            <strong>{ping === undefined ? "–" : `${Math.round(ping)} ms`}</strong>
+            <span className="muted">avg {Math.round(average)} ms</span>
+          </button>
+          {error && (
+            <p role="status" className="status error">
+              Server unreachable, showing the last state: {error}
+            </p>
+          )}
+          {group && <DeviceList group={group} selected={selected} onSelect={setSelected} />}
+        </aside>
+        <section className="pane" aria-label="Device">
+          {detail}
+        </section>
+      </div>
+      {settings}
+    </>,
   );
 }
 
@@ -369,7 +407,7 @@ function observe(state: NetworkState): Observed[] {
 }
 
 /** A network of the sidebar, and its devices. */
-interface Network extends NetworkGroup {
+export interface Network extends NetworkGroup {
   id: string;
   name: string;
   short: string;

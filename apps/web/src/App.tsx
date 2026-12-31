@@ -12,6 +12,13 @@ export function App() {
   // The native app has no server of its own: it shows the status once it knows one.
   const needsAddress = inNativeApp() && server === "";
 
+  const settings = (
+    <ServerSetting
+      server={server}
+      open={needsAddress}
+      onSave={(address) => setServer(saveServer(address))}
+    />
+  );
   return (
     <>
       <header>
@@ -23,13 +30,9 @@ export function App() {
             Enter the server's address to see your networks.
           </p>
         ) : (
-          <NetworkStatus server={server} />
+          <NetworkStatus key={server} server={server} settings={settings} />
         )}
-        <ServerSetting
-          server={server}
-          open={needsAddress}
-          onSave={(address) => setServer(saveServer(address))}
-        />
+        {needsAddress && settings}
       </main>
     </>
   );
